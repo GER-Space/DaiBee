@@ -227,6 +227,9 @@ bool Codec::decode(const S21Frame &rsp, AcState &st)
             return false;
         case 'd':
             if (auto hz = decodeReversedNumber(p, n)) {
+                if (*hz == 999) {
+                    return true; // some units answer "999" when they have no frequency to report
+                }
                 st.compressorHz = static_cast<uint16_t>(*hz < 0 ? 0 : *hz);
                 st.compressorOn = *hz > 0;
                 return true;
