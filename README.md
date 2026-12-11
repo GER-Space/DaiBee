@@ -40,7 +40,9 @@ main/
   zigbee/OtaClient.*     Zigbee OTA client
   util/ResetButton.*     long press -> factory reset
 tools/make_ota.sh        build the .zigbee OTA file for ZHA
+tools/s21sim.py          S21 indoor unit simulator (Python + pyserial, Windows or Linux)
 test/run_tests.sh        host unit tests for the S21 codec (g++ only)
+test/run_sim_tests.sh    firmware S21 code against the simulator over a pseudo-terminal (Linux/WSL)
 ```
 
 Everything is event driven: the aircon backend runs in its own task and calls
@@ -119,13 +121,48 @@ the previous one on the next reset.
 Defaults: UART1, RX = GPIO10 (from S21 pin 2), TX = GPIO11 (to S21 pin 3),
 no inversion (the BerryBase BSS138 shifter does not invert).
 
-Test against the Faikout simulator first (USB-TTL adapter on 5 V).
+Test against a simulator first (USB-TTL adapter on 5 V), see below.
 
 Raw S21 frames are logged at debug level:
 
 ```bash
-idf.py menuconfig   # Component config -> Log -> Default log verbosity: Debug
+idf.py menuconfig   # Component config -> Log -> Log Level -> Default log verbosity: Debug
 ```
+
+## S21 simulator
+
+`tools/s21sim.py` pretends to be a Daikin indoor unit. It runs on Windows
+directly (no WSL needed) or on Linux, and needs Python 3.8+ and pyserial.
+
+Wiring: USB-TTL adapter (jumper on 5 V) TXD -> shifter HV1 -> LV1 -> GPIO10,
+GPIO11 -> LV2 -> HV2 -> adapter RXD, adapter 5V -> HV, board 3V3 -> LV, all
+GNDs together. The board itself stays powered from its USB port.
+
+```bash
+pip install pyserial
+python tools/s21sim.py --list        # find the adapter's port (CH340: USB-SERIAL CH340)
+python tools/s21sim.py COM6          # or /dev/ttyUSB0
+```
+
+It answers `F1 F5 F6 F7 F9 RH Ra RI Rd RG`, applies `D1 D5 D6 D7` and NAKs
+everything else. A simple room model moves the temperature towards the setpoint
+and reports a compressor frequency while it does. At the `s21>` prompt:
+
+| Command | Effect |
+|---|---|
+| `status`, `stats` | show the simulated unit / frame counters |
+| `power on`, `mode heat`, `set 21.5`, `fan quiet`, `swing both`, `powerful on`, `econo on` | change the unit like the IR remote; ZHA should follow within one poll |
+| `room 19.5`, `outdoor -3`, `coil 40`, `hz 60`, `drift off` | sensor values; `drift off` freezes them |
+| `disable RH Ra` / `enable RH Ra` | unit without these queries (DaiBee falls back to `F9`) |
+| `silent on` / `silent off` | unit stops answering (DaiBee reports offline after 3 polls) |
+| `verbose on` | print every frame |
+
+Options: `-v` (verbose), `--no-drift`, `--disable RH,Ra`, `--room 24`,
+`--outdoor 5`, `--reply-delay 20` (ms between ACK and reply).
+
+Reply formats follow the Faikout wiki. The simulator checks wiring and firmware
+logic; whether a real unit behaves the same is only proven on the unit itself
+(or against the Faikout simulator).
 
 ## S21 protocol
 
@@ -138,8 +175,12 @@ does not answer `RH`/`Ra`. Queries a unit NAKs three times in a row are
 dropped from the cycle. Writes: `D1` (power/mode/setpoint/fan), `D5` (swing),
 `D6` (powerful, other bits kept from the last `G6`), `D7` (econo, demand kept).
 
+A compressor frequency of `999` is treated as "no value" (some units send it
+when they do not report the frequency).
+
 ```bash
 test/run_tests.sh      # host unit tests, needs only g++
+test/run_sim_tests.sh  # real S21Aircon/S21Link/Codec code against tools/s21sim.py (Linux/WSL, g++, pyserial)
 ```
 
 ## Mapping to ZHA

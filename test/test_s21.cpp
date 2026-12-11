@@ -159,6 +159,11 @@ static void testCompressor()
     CHECK(s.compressorHz == 54);
     CHECK(c.decode(frame("Sd", "000"), s));
     CHECK(!s.compressorOn);
+    // "999" means the unit has no frequency to report: state stays as it was.
+    AcState fresh;
+    CHECK(c.decode(frame("Sd", "999"), fresh));
+    CHECK(!fresh.compressorOn);
+    CHECK(fresh.compressorHz == 0);
 }
 
 static void testSwing()
