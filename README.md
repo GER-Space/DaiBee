@@ -17,8 +17,8 @@ Status of this version:
 | Zigbee OTA client (ZHA local folder), automatic rollback of bad images | done |
 | BOOT button held 5 s: leave network and re-pair | done |
 | Fake aircon backend for development | done |
-| S21 link layer (UART 2400 8E2, framing, ACK) | done, needs check against Faikout |
-| S21 protocol codec (poll set, decode, encode) | **TODO: port from Faikout** (`main/ac/S21Aircon.cpp`) |
+| S21 link layer (UART 2400 8E2, framing, checksum escape, ACK/NAK) | done |
+| S21 codec: power/mode/setpoint/fan, swing, powerful, econo, room/outdoor/coil temp, compressor | done, unit tested; not yet tried on a real unit |
 | DaiBee cluster 0xFC00 + ZHA quirk (fan speeds, swing, powerful, econo) | later, via OTA |
 
 Built and tested to compile with **ESP-IDF v5.5.6** and **esp-zigbee-lib 2.1.1**.
@@ -40,6 +40,7 @@ main/
   zigbee/OtaClient.*     Zigbee OTA client
   util/ResetButton.*     long press -> factory reset
 tools/make_ota.sh        build the .zigbee OTA file for ZHA
+test/run_tests.sh        host unit tests for the S21 codec (g++ only)
 ```
 
 Everything is event driven: the aircon backend runs in its own task and calls
@@ -118,14 +119,27 @@ the previous one on the next reset.
 Defaults: UART1, RX = GPIO10 (from S21 pin 2), TX = GPIO11 (to S21 pin 3),
 no inversion (the BerryBase BSS138 shifter does not invert).
 
-Before connecting an aircon, fill in `S21Codec` in `main/ac/S21Aircon.cpp`
-from Faikout and check the marked `TODO(port)` items in `main/ac/S21Link.cpp`.
 Test against the Faikout simulator first (USB-TTL adapter on 5 V).
 
 Raw S21 frames are logged at debug level:
 
 ```bash
 idf.py menuconfig   # Component config -> Log -> Default log verbosity: Debug
+```
+
+## S21 protocol
+
+Our own codec in `main/ac/S21Protocol.*`, written from the public protocol
+documentation of the Faikout project
+(https://codeberg.org/RevK/ESP32-Faikout/wiki/S21-Protocol).
+
+Poll cycle (every 3 s): `F1 F5 F6 F7 RH Ra RI Rd RG`, plus `F9` if the unit
+does not answer `RH`/`Ra`. Queries a unit NAKs three times in a row are
+dropped from the cycle. Writes: `D1` (power/mode/setpoint/fan), `D5` (swing),
+`D6` (powerful, other bits kept from the last `G6`), `D7` (econo, demand kept).
+
+```bash
+test/run_tests.sh      # host unit tests, needs only g++
 ```
 
 ## Mapping to ZHA

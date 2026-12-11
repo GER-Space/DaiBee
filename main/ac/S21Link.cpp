@@ -8,15 +8,15 @@ namespace daibee {
 
 static const char *TAG = "S21Link";
 
-static constexpr uint8_t STX = 0x02;
-static constexpr uint8_t ETX = 0x03;
-static constexpr uint8_t ENQ = 0x05;
-static constexpr uint8_t ACK = 0x06;
-static constexpr uint8_t NAK = 0x15;
+using s21::ACK;
+using s21::ETX;
+using s21::NAK;
+using s21::STX;
+using s21::checksum;
 
-// TODO(port): confirm against Faikout. Values are generous for a first test.
-static constexpr uint32_t kAckTimeoutMs   = 200;
-static constexpr uint32_t kFrameTimeoutMs = 500;
+// One byte takes ~5 ms at 2400 8E2. Units answer well within 250 ms.
+static constexpr uint32_t kAckTimeoutMs  = 250;
+static constexpr uint32_t kByteTimeoutMs = 250;
 
 const char *toString(S21Result r)
 {
@@ -56,20 +56,6 @@ bool S21Link::init(const Config &cfg)
     }
     ESP_LOGI(TAG, "UART%d ready: RX=%d TX=%d invert=%d (2400 8E2)", port_, cfg.rxGpio, cfg.txGpio, cfg.invert);
     return true;
-}
-
-uint8_t S21Link::checksum(const uint8_t *data, size_t len)
-{
-    uint8_t sum = 0;
-    for (size_t i = 0; i < len; ++i) {
-        sum = static_cast<uint8_t>(sum + data[i]);
-    }
-    // A checksum equal to ETX would look like the end of the frame.
-    // TODO(port): verify this special case against Faikout.
-    if (sum == ETX) {
-        sum = ENQ;
-    }
-    return sum;
 }
 
 S21Result S21Link::readByte(uint8_t &b, uint32_t timeoutMs)
@@ -127,7 +113,7 @@ S21Result S21Link::transact(const S21Frame &request, S21Frame &response, bool ex
     uint8_t rx[S21Frame::kMaxPayload + 6];
     size_t  r = 0;
     do {
-        if (readByte(b, kFrameTimeoutMs) != S21Result::Ok) {
+        if (readByte(b, kByteTimeoutMs) != S21Result::Ok) {
             return S21Result::Timeout;
         }
         if (r == 0 && b != STX) {
