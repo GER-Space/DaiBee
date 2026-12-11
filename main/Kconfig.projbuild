@@ -1,0 +1,80 @@
+menu "DaiBee"
+
+    choice DAIBEE_AIRCON_BACKEND
+        prompt "Aircon backend"
+        default DAIBEE_AIRCON_FAKE
+        help
+            Which aircon implementation the bridge talks to.
+
+        config DAIBEE_AIRCON_FAKE
+            bool "Fake aircon (simulated, no hardware needed)"
+        config DAIBEE_AIRCON_S21
+            bool "Daikin S21 over UART"
+    endchoice
+
+    menu "S21 UART"
+        depends on DAIBEE_AIRCON_S21
+
+        config DAIBEE_S21_UART_PORT
+            int "UART port"
+            range 0 1
+            default 1
+
+        config DAIBEE_S21_RX_GPIO
+            int "RX GPIO (data from aircon, S21 pin 2 via level shifter)"
+            default 10
+
+        config DAIBEE_S21_TX_GPIO
+            int "TX GPIO (data to aircon, S21 pin 3 via level shifter)"
+            default 11
+
+        config DAIBEE_S21_INVERT
+            bool "Invert RX/TX lines"
+            default n
+            help
+                Enable if the level shifter inverts the signal. A plain BSS138
+                shifter does NOT invert, so leave this off for the BerryBase module.
+
+        config DAIBEE_S21_POLL_MS
+            int "Status poll interval (ms)"
+            default 3000
+    endmenu
+
+    menu "Zigbee"
+        config DAIBEE_ZB_PRIMARY_CHANNEL_MASK
+            hex "Primary channel mask (all channels by default)"
+            default 0x07FFF800
+
+        config DAIBEE_ZB_SECONDARY_CHANNEL_MASK
+            hex "Secondary channel mask"
+            default 0x07FFF800
+
+        config DAIBEE_MANUF_CODE
+            hex "Zigbee manufacturer code"
+            default 0x131B
+            help
+                0x131B is Espressif's code, fine for private DIY use.
+
+        config DAIBEE_OTA_IMAGE_TYPE
+            hex "OTA image type"
+            default 0xDA1B
+
+        config DAIBEE_OTA_FILE_VERSION
+            hex "OTA file version of this build"
+            default 0x00000001
+            help
+                Bump this for every image you want to push via ZHA OTA.
+                ZHA only offers images with a higher version.
+    endmenu
+
+    menu "Factory reset button"
+        config DAIBEE_RESET_GPIO
+            int "GPIO of the reset button (BOOT = 9 on ESP32-H2-DevKitM-1)"
+            default 9
+
+        config DAIBEE_RESET_HOLD_MS
+            int "Hold time for Zigbee factory reset (ms)"
+            default 5000
+    endmenu
+
+endmenu
