@@ -16,6 +16,7 @@ idf_component_register(
         "bridge/Bridge.cpp"
         "zigbee/ZbDevice.cpp"
         "zigbee/ThermostatEp.cpp"
+        "zigbee/DaiBeeCluster.cpp"
         "zigbee/OtaClient.cpp"
         "zigbee/OtaFileParser.c"
         "util/ResetButton.cpp"

@@ -1,0 +1,85 @@
+#include "zigbee/DaiBeeCluster.h"
+
+namespace daibee::cluster {
+
+static uint8_t toFanSpeed(AcFan f)
+{
+    switch (f) {
+    case AcFan::Auto:   return static_cast<uint8_t>(FanSpeed::Auto);
+    case AcFan::Quiet:  return static_cast<uint8_t>(FanSpeed::Quiet);
+    case AcFan::Speed1: return static_cast<uint8_t>(FanSpeed::Speed1);
+    case AcFan::Speed2: return static_cast<uint8_t>(FanSpeed::Speed2);
+    case AcFan::Speed3: return static_cast<uint8_t>(FanSpeed::Speed3);
+    case AcFan::Speed4: return static_cast<uint8_t>(FanSpeed::Speed4);
+    case AcFan::Speed5: return static_cast<uint8_t>(FanSpeed::Speed5);
+    }
+    return static_cast<uint8_t>(FanSpeed::Auto);
+}
+
+static bool fromFanSpeed(uint8_t v, AcFan &out)
+{
+    switch (static_cast<FanSpeed>(v)) {
+    case FanSpeed::Auto:   out = AcFan::Auto;   return true;
+    case FanSpeed::Quiet:  out = AcFan::Quiet;  return true;
+    case FanSpeed::Speed1: out = AcFan::Speed1; return true;
+    case FanSpeed::Speed2: out = AcFan::Speed2; return true;
+    case FanSpeed::Speed3: out = AcFan::Speed3; return true;
+    case FanSpeed::Speed4: out = AcFan::Speed4; return true;
+    case FanSpeed::Speed5: out = AcFan::Speed5; return true;
+    }
+    return false;
+}
+
+static uint8_t toSwing(bool v, bool h)
+{
+    Swing s = v ? (h ? Swing::Both : Swing::Vertical) : (h ? Swing::Horizontal : Swing::Off);
+    return static_cast<uint8_t>(s);
+}
+
+Values toValues(const AcState &s)
+{
+    Values v{};
+    v.fanSpeed            = toFanSpeed(s.fan);
+    v.swing               = toSwing(s.swingV, s.swingH);
+    v.powerful            = s.powerful ? 1 : 0;
+    v.econo               = s.econo ? 1 : 0;
+    v.compressorFrequency = s.compressorHz;
+    v.coilTemperature     = s.coilTemp.value_or(kTempUnknown);
+    v.outdoorTemperature  = s.outdoorTemp.value_or(kTempUnknown);
+    v.airconConnected     = s.online ? 1 : 0;
+    return v;
+}
+
+WriteResult fromWrite(uint16_t attrId, const void *value, AcCommand &cmd)
+{
+    if (!value) {
+        return WriteResult::Invalid;
+    }
+    const uint8_t v = *static_cast<const uint8_t *>(value);
+
+    switch (attrId) {
+    case attr::FanSpeed: {
+        AcFan fan;
+        if (!fromFanSpeed(v, fan)) return WriteResult::Invalid;
+        cmd.fan = fan;
+        return WriteResult::Command;
+    }
+    case attr::Swing:
+        if (v > static_cast<uint8_t>(Swing::Both)) return WriteResult::Invalid;
+        cmd.swingV = v == static_cast<uint8_t>(Swing::Vertical) || v == static_cast<uint8_t>(Swing::Both);
+        cmd.swingH = v == static_cast<uint8_t>(Swing::Horizontal) || v == static_cast<uint8_t>(Swing::Both);
+        return WriteResult::Command;
+    case attr::Powerful:
+        if (v > 1) return WriteResult::Invalid;
+        cmd.powerful = v == 1;
+        return WriteResult::Command;
+    case attr::Econo:
+        if (v > 1) return WriteResult::Invalid;
+        cmd.econo = v == 1;
+        return WriteResult::Command;
+    default:
+        return WriteResult::Ignored;
+    }
+}
+
+} // namespace daibee::cluster
