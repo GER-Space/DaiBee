@@ -24,7 +24,9 @@ struct AcState {
     bool    econo       = false;
     std::optional<int16_t> roomTemp;      // empty until known
     std::optional<int16_t> outdoorTemp;
-    bool    compressorOn = false;         // used for running state (heating/cooling action)
+    std::optional<int16_t> coilTemp;      // indoor heat exchanger
+    bool     compressorOn = false;        // used for running state (heating/cooling action)
+    uint16_t compressorHz = 0;
 
     bool operator==(const AcState &) const = default;
 };
@@ -59,9 +61,9 @@ struct AcCommand {
     }
 };
 
-// Daikin setpoint limits (0.01 degC). Daikin accepts 0.5 degC steps.
+// Daikin setpoint limits (0.01 degC) as documented for S21 ('@' .. 'X'), 0.5 degC steps.
 constexpr int16_t kSetpointMin = 1800;
-constexpr int16_t kSetpointMax = 3200;
+constexpr int16_t kSetpointMax = 3000;
 
 inline int16_t clampSetpoint(int16_t v)
 {

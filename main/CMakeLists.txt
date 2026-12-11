@@ -12,6 +12,7 @@ idf_component_register(
         "ac/FakeAircon.cpp"
         "ac/S21Aircon.cpp"
         "ac/S21Link.cpp"
+        "ac/S21Protocol.cpp"
         "bridge/Bridge.cpp"
         "zigbee/ZbDevice.cpp"
         "zigbee/ThermostatEp.cpp"
