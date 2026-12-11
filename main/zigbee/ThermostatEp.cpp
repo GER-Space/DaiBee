@@ -3,6 +3,10 @@
 #include "esp_app_desc.h"
 #include "esp_log.h"
 #include "ezbee/zha.h"
+#include "freertos/task.h"
+#include "sdkconfig.h"
+
+#include "zigbee/DaiBeeCluster.h"
 
 namespace daibee {
 
@@ -49,7 +53,7 @@ static bool fromSystemMode(uint8_t zcl, AcCommand &cmd)
 }
 
 // Daikin has 7 fan settings, the Fan Control cluster only low/medium/high/auto.
-// The exact speeds will get their own attribute in the DaiBee cluster later.
+// The exact setting (incl. quiet) is the DaiBee cluster's fan_speed attribute.
 static uint8_t toFanMode(AcFan f)
 {
     switch (f) {
@@ -165,17 +169,155 @@ ezb_af_ep_desc_t ThermostatEp::createEndpoint()
     ESP_ERROR_CHECK(ezb_af_endpoint_add_cluster_desc(
         ep, ezb_zcl_fan_control_create_cluster_desc(&fanCfg, EZB_ZCL_CLUSTER_SERVER)));
 
+    addDaiBeeCluster(ep);
     return ep;
+}
+
+// --------------------------------------------------------------------------------------------
+// DaiBee cluster 0xFC00
+// --------------------------------------------------------------------------------------------
+
+static ThermostatEp *s_self = nullptr;
+
+static ezb_zcl_status_t daibeeCheckValue(uint16_t attrId, uint8_t ep, void *value)
+{
+    if (ep != ThermostatEp::kEndpoint) {
+        return EZB_ZCL_STATUS_SUCCESS;
+    }
+    AcCommand ignored;
+    return cluster::fromWrite(attrId, value, ignored) == cluster::WriteResult::Invalid
+               ? ezb_zcl_status_t(EZB_ZCL_STATUS_INVALID_VALUE)
+               : ezb_zcl_status_t(EZB_ZCL_STATUS_SUCCESS);
+}
+
+static void daibeeWriteAttr(uint8_t ep, uint16_t attrId, void *newValue, uint16_t /*manufCode*/)
+{
+    if (s_self && ep == ThermostatEp::kEndpoint) {
+        s_self->onDaiBeeWrite(attrId, newValue, "cluster handler");
+    }
+}
+
+static uint8_t daibeeDiscoverCommands(bool /*isRecv*/, uint8_t **list)
+{
+    static uint8_t none[1] = {0};
+    *list                  = none;
+    return 0; // attributes only, no cluster commands
+}
+
+// The cluster has no commands: answer any with a default response "unsupported command".
+static ezb_zcl_status_t daibeeProcessCommand(const ezb_zcl_cmd_hdr_t *hdr, const uint8_t *, uint16_t)
+{
+    if (!hdr || EZB_ZCL_CMD_FC_IS_DIS_DEFAULT_RSP(hdr->fc)) {
+        return EZB_ZCL_STATUS_SUCCESS;
+    }
+    ezb_zcl_default_rsp_cmd_t rsp = {};
+    rsp.cmd_ctrl.dst_addr          = hdr->src_addr;
+    rsp.cmd_ctrl.dst_ep            = hdr->src_ep;
+    rsp.cmd_ctrl.src_ep            = hdr->dst_ep;
+    rsp.cmd_ctrl.cluster_id        = hdr->cluster_id;
+    rsp.cmd_ctrl.manuf_code        = hdr->manuf_code;
+    rsp.cmd_ctrl.fc.manuf_specific = EZB_ZCL_CMD_FC_IS_MANUF_SPEC(hdr->fc) ? 1 : 0;
+    rsp.cmd_ctrl.fc.direction      = EZB_ZCL_CMD_FC_IS_TO_CLI_DIRECTION(hdr->fc) ? EZB_ZCL_CMD_DIRECTION_TO_SRV
+                                                                                : EZB_ZCL_CMD_DIRECTION_TO_CLI;
+    rsp.cmd_ctrl.fc.dis_default_rsp = 1;
+    rsp.payload.tsn                 = hdr->tsn;
+    rsp.payload.rsp_to_cmd          = hdr->cmd_id;
+    rsp.payload.status_code         = EZB_ZCL_STATUS_UNSUP_CMD;
+    return ezb_zcl_default_rsp_cmd_req(&rsp) == EZB_ERR_NONE ? ezb_zcl_status_t(EZB_ZCL_STATUS_SUCCESS)
+                                                               : ezb_zcl_status_t(EZB_ZCL_STATUS_FAIL);
+}
+
+static void daibeeClusterInit(uint8_t /*ep*/)
+{
+    static bool registered = false;
+    if (registered) {
+        return;
+    }
+    ezb_zcl_custom_cluster_handlers_t handlers = {};
+    handlers.cluster_id                       = cluster::kClusterId;
+    handlers.cluster_role                     = EZB_ZCL_CLUSTER_SERVER;
+    handlers.check_value_cb                   = daibeeCheckValue;
+    handlers.write_attr_cb                    = daibeeWriteAttr;
+    handlers.cmd_disc_cb                      = daibeeDiscoverCommands;
+    handlers.process_cmd_cb                   = daibeeProcessCommand;
+    if (ezb_zcl_custom_cluster_handlers_register(&handlers) == EZB_ERR_NONE) {
+        registered = true;
+    } else {
+        ESP_LOGE(TAG, "DaiBee cluster handlers not registered");
+    }
+}
+
+void ThermostatEp::addDaiBeeCluster(ezb_af_ep_desc_t ep)
+{
+    s_self = this;
+
+    ezb_zcl_custom_cluster_config_t cfg = {};
+    cfg.cluster_id                      = cluster::kClusterId;
+    cfg.init_func                       = daibeeClusterInit;
+    cfg.deinit_func                     = nullptr;
+    ezb_zcl_cluster_desc_t desc         = ezb_zcl_custom_create_cluster_desc(&cfg, EZB_ZCL_CLUSTER_SERVER);
+
+    const uint8_t rw = EZB_ZCL_ATTR_ACCESS_READ | EZB_ZCL_ATTR_ACCESS_WRITE | EZB_ZCL_ATTR_ACCESS_REPORTING;
+    const uint8_t ro = EZB_ZCL_ATTR_ACCESS_READ | EZB_ZCL_ATTR_ACCESS_REPORTING;
+    const uint16_t mc = CONFIG_DAIBEE_MANUF_CODE;
+
+    cluster::Values v = cluster::toValues(last_);
+    struct {
+        uint16_t    id;
+        uint8_t     type;
+        uint8_t     access;
+        const void *value;
+    } const attrs[] = {
+        {cluster::attr::FanSpeed, EZB_ZCL_ATTR_TYPE_ENUM8, rw, &v.fanSpeed},
+        {cluster::attr::Swing, EZB_ZCL_ATTR_TYPE_ENUM8, rw, &v.swing},
+        {cluster::attr::Powerful, EZB_ZCL_ATTR_TYPE_BOOL, rw, &v.powerful},
+        {cluster::attr::Econo, EZB_ZCL_ATTR_TYPE_BOOL, rw, &v.econo},
+        {cluster::attr::CompressorFrequency, EZB_ZCL_ATTR_TYPE_UINT16, ro, &v.compressorFrequency},
+        {cluster::attr::CoilTemperature, EZB_ZCL_ATTR_TYPE_INT16, ro, &v.coilTemperature},
+        {cluster::attr::OutdoorTemperature, EZB_ZCL_ATTR_TYPE_INT16, ro, &v.outdoorTemperature},
+        {cluster::attr::AirconConnected, EZB_ZCL_ATTR_TYPE_BOOL, ro, &v.airconConnected},
+    };
+    for (const auto &a : attrs) {
+        ESP_ERROR_CHECK(ezb_zcl_custom_cluster_desc_add_manuf_attr(desc, a.id, a.type, a.access, mc, a.value));
+    }
+    ESP_ERROR_CHECK(ezb_af_endpoint_add_cluster_desc(ep, desc));
+}
+
+ezb_zcl_status_t ThermostatEp::onDaiBeeWrite(uint16_t attr, const void *value, const char *path)
+{
+    if (publishing_) {
+        return EZB_ZCL_STATUS_SUCCESS; // our own update, not a request
+    }
+    AcCommand cmd;
+    switch (cluster::fromWrite(attr, value, cmd)) {
+    case cluster::WriteResult::Invalid: return EZB_ZCL_STATUS_INVALID_VALUE;
+    case cluster::WriteResult::Ignored: return EZB_ZCL_STATUS_SUCCESS;
+    case cluster::WriteResult::Command: break;
+    }
+
+    const uint8_t    v   = *static_cast<const uint8_t *>(value);
+    const TickType_t now = xTaskGetTickCount();
+    if (attr == lastWriteAttr_ && v == lastWriteValue_ && now - lastWriteTick_ < pdMS_TO_TICKS(200)) {
+        ESP_LOGD(TAG, "DaiBee write 0x%04x = %u again via %s, dropped", attr, v, path);
+        return EZB_ZCL_STATUS_SUCCESS;
+    }
+    lastWriteAttr_  = attr;
+    lastWriteValue_ = v;
+    lastWriteTick_  = now;
+
+    ESP_LOGI(TAG, "DaiBee write 0x%04x = %u (via %s) -> command", attr, v, path);
+    sink_(cmd);
+    return EZB_ZCL_STATUS_SUCCESS;
 }
 
 // --------------------------------------------------------------------------------------------
 // State -> ZCL
 // --------------------------------------------------------------------------------------------
 
-void ThermostatEp::setAttr(uint16_t cluster, uint16_t attr, void *value)
+void ThermostatEp::setAttr(uint16_t cluster, uint16_t attr, void *value, uint16_t manufCode)
 {
     ezb_zcl_status_t st =
-        ezb_zcl_set_attr_value(kEndpoint, cluster, EZB_ZCL_CLUSTER_SERVER, attr, EZB_ZCL_STD_MANUF_CODE, value, false);
+        ezb_zcl_set_attr_value(kEndpoint, cluster, EZB_ZCL_CLUSTER_SERVER, attr, manufCode, value, false);
     if (st != EZB_ZCL_STATUS_SUCCESS) {
         ESP_LOGW(TAG, "set 0x%04x/0x%04x failed: 0x%02x", cluster, attr, st);
     }
@@ -200,6 +342,17 @@ void ThermostatEp::publish(const AcState &s)
     setAttr(EZB_ZCL_CLUSTER_ID_THERMOSTAT, EZB_ZCL_ATTR_THERMOSTAT_THERMOSTAT_RUNNING_STATE_ID, &running);
     setAttr(EZB_ZCL_CLUSTER_ID_FAN_CONTROL, EZB_ZCL_ATTR_FAN_CONTROL_FAN_MODE_ID, &fan);
 
+    cluster::Values v  = cluster::toValues(s);
+    const uint16_t  mc = CONFIG_DAIBEE_MANUF_CODE;
+    setAttr(cluster::kClusterId, cluster::attr::FanSpeed, &v.fanSpeed, mc);
+    setAttr(cluster::kClusterId, cluster::attr::Swing, &v.swing, mc);
+    setAttr(cluster::kClusterId, cluster::attr::Powerful, &v.powerful, mc);
+    setAttr(cluster::kClusterId, cluster::attr::Econo, &v.econo, mc);
+    setAttr(cluster::kClusterId, cluster::attr::CompressorFrequency, &v.compressorFrequency, mc);
+    setAttr(cluster::kClusterId, cluster::attr::CoilTemperature, &v.coilTemperature, mc);
+    setAttr(cluster::kClusterId, cluster::attr::OutdoorTemperature, &v.outdoorTemperature, mc);
+    setAttr(cluster::kClusterId, cluster::attr::AirconConnected, &v.airconConnected, mc);
+
     last_       = s;
     publishing_ = false;
 
@@ -217,12 +370,12 @@ ezb_zcl_status_t ThermostatEp::onSetAttr(const ezb_zcl_set_attr_value_message_t 
         return EZB_ZCL_STATUS_SUCCESS;
     }
 
-    const uint16_t cluster = msg.info.cluster_id;
-    const uint16_t attr    = msg.in.attribute.id;
-    const void    *value   = msg.in.attribute.data.value;
+    const uint16_t clusterId = msg.info.cluster_id;
+    const uint16_t attr      = msg.in.attribute.id;
+    const void    *value     = msg.in.attribute.data.value;
     AcCommand      cmd;
 
-    if (cluster == EZB_ZCL_CLUSTER_ID_THERMOSTAT) {
+    if (clusterId == EZB_ZCL_CLUSTER_ID_THERMOSTAT) {
         switch (attr) {
         case EZB_ZCL_ATTR_THERMOSTAT_OCCUPIED_HEATING_SETPOINT_ID:
         case EZB_ZCL_ATTR_THERMOSTAT_OCCUPIED_COOLING_SETPOINT_ID:
@@ -236,7 +389,9 @@ ezb_zcl_status_t ThermostatEp::onSetAttr(const ezb_zcl_set_attr_value_message_t 
         default:
             return EZB_ZCL_STATUS_SUCCESS; // other writable attributes: just store them
         }
-    } else if (cluster == EZB_ZCL_CLUSTER_ID_FAN_CONTROL && attr == EZB_ZCL_ATTR_FAN_CONTROL_FAN_MODE_ID) {
+    } else if (clusterId == cluster::kClusterId) {
+        return onDaiBeeWrite(attr, value, "set-attr callback");
+    } else if (clusterId == EZB_ZCL_CLUSTER_ID_FAN_CONTROL && attr == EZB_ZCL_ATTR_FAN_CONTROL_FAN_MODE_ID) {
         if (!fromFanMode(*static_cast<const uint8_t *>(value), cmd)) {
             return EZB_ZCL_STATUS_INVALID_VALUE;
         }
@@ -244,7 +399,7 @@ ezb_zcl_status_t ThermostatEp::onSetAttr(const ezb_zcl_set_attr_value_message_t 
         return EZB_ZCL_STATUS_SUCCESS;
     }
 
-    ESP_LOGI(TAG, "write 0x%04x/0x%04x -> command", cluster, attr);
+    ESP_LOGI(TAG, "write 0x%04x/0x%04x -> command", clusterId, attr);
     sink_(cmd);
     return EZB_ZCL_STATUS_SUCCESS;
 }

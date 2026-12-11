@@ -19,7 +19,7 @@ Status of this version:
 | Fake aircon backend for development | done |
 | S21 link layer (UART 2400 8E2, framing, checksum escape, ACK/NAK) | done |
 | S21 codec: power/mode/setpoint/fan, swing, powerful, econo, room/outdoor/coil temp, compressor | done, unit tested; not yet tried on a real unit |
-| DaiBee cluster 0xFC00 + ZHA quirk (fan speeds, swing, powerful, econo) | later, via OTA |
+| DaiBee cluster 0xFC00 + ZHA quirk (fan speeds, swing, powerful, econo, sensors) | done, quirk tested against zha 0.0.80, 1.4.1 and 2.5.2; not yet tried in a real HA |
 
 Built and tested to compile with **ESP-IDF v5.5.6** and **esp-zigbee-lib 2.1.1**.
 
@@ -37,11 +37,14 @@ main/
   bridge/Bridge.*        aircon events -> Zigbee task, ZCL writes -> aircon queue
   zigbee/ZbDevice.*      stack start, commissioning, signal and ZCL callbacks
   zigbee/ThermostatEp.*  endpoint 1, mapping AcState <-> ZCL attributes
+  zigbee/DaiBeeCluster.* DaiBee cluster 0xFC00: attribute ids and mapping
   zigbee/OtaClient.*     Zigbee OTA client
   util/ResetButton.*     long press -> factory reset
+zha/daibee.py            ZHA quirk: entities for the DaiBee cluster
 tools/make_ota.sh        build the .zigbee OTA file for ZHA
 tools/s21sim.py          S21 indoor unit simulator (Python + pyserial, Windows or Linux)
-test/run_tests.sh        host unit tests for the S21 codec (g++ only)
+test/run_tests.sh        host unit tests: S21 codec, DaiBee cluster mapping (g++ only)
+test/run_quirk_tests.sh  tests for zha/daibee.py (pip install zha zha-quirks pytest pytest-asyncio)
 test/run_sim_tests.sh    firmware S21 code against the simulator over a pseudo-terminal (Linux/WSL)
 ```
 
@@ -86,6 +89,59 @@ Exit the monitor with `Ctrl+]`.
 
 To re-pair: remove the device in ZHA (it starts searching again by itself), or
 hold the BOOT button for 5 seconds.
+
+If joining only works next to the coordinator, open the ZHA page of a router
+near the device and use **Add device via this device**.
+
+## ZHA quirk (extra controls)
+
+The climate entity works without a quirk. For everything the standard clusters
+cannot express, install the quirk once per Home Assistant:
+
+1. `configuration.yaml`:
+   ```yaml
+   zha:
+     custom_quirks_path: /config/custom_zha_quirks/
+   ```
+2. Copy `zha/daibee.py` to `/config/custom_zha_quirks/daibee.py`.
+3. Restart Home Assistant. If the entities below do not appear, remove the
+   DaiBee device in ZHA and pair it again.
+
+Entities on the DaiBee device page:
+
+| Entity | Type | Values |
+|---|---|---|
+| Fan speed | select | Auto, Quiet, Speed 1 .. Speed 5 |
+| Swing | select | Off, Vertical, Horizontal, Both |
+| Powerful | switch | |
+| Econo | switch | |
+| Outdoor temperature | sensor | °C |
+| Coil temperature | sensor (diagnostic) | °C |
+| Compressor frequency | sensor (diagnostic) | Hz |
+| Aircon connected | binary sensor (diagnostic) | S21 link answers |
+
+ZHA sets up reporting for these attributes when the device is paired with the
+quirk installed. Changes are reported at once; after pairing it can take up to
+5 minutes until every value has been reported for the first time.
+
+The quirk works with both quirk layouts (`zhaquirks.builder` in current Home
+Assistant, `zigpy.quirks.v2` in older versions).
+
+### DaiBee cluster 0xFC00
+
+Manufacturer-specific, manufacturer code `0x131B`, endpoint 1. Defined in
+`main/zigbee/DaiBeeCluster.h`; `zha/daibee.py` must use the same ids and values.
+
+| Id | Name | Type | Access | Values |
+|---|---|---|---|---|
+| 0x0000 | fan_speed | enum8 | R/W, report | 0 auto, 1 quiet, 2..6 speed 1..5 |
+| 0x0001 | swing | enum8 | R/W, report | 0 off, 1 vertical, 2 horizontal, 3 both |
+| 0x0002 | powerful | bool | R/W, report | |
+| 0x0003 | econo | bool | R/W, report | |
+| 0x0010 | compressor_frequency | uint16 | R, report | Hz |
+| 0x0011 | coil_temperature | int16 | R, report | 0.01 °C, 0x8000 unknown |
+| 0x0012 | outdoor_temperature | int16 | R, report | 0.01 °C, 0x8000 unknown |
+| 0x0013 | aircon_connected | bool | R, report | |
 
 ## OTA updates via ZHA
 
@@ -196,4 +252,5 @@ test/run_sim_tests.sh  # real S21Aircon/S21Link/Codec code against tools/s21sim.
 | fan auto / quiet,1,2 / 3 / 4,5 | FanMode auto / low / medium / high | fan mode |
 
 Writes: low -> speed 1, medium -> speed 3, high -> speed 5.
-Exact speeds, swing, powerful and econo come with the DaiBee cluster later.
+Exact fan speeds (incl. quiet), swing, powerful and econo: DaiBee cluster, see
+"ZHA quirk" above.

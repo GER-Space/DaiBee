@@ -1,13 +1,17 @@
 #pragma once
-// Zigbee endpoint that exposes the aircon to ZHA with standard clusters:
-//   Basic, Identify, Thermostat (0x0201), Fan Control (0x0202), OTA client.
-// ZHA turns Thermostat + Fan Control into a climate entity without a quirk.
+// Zigbee endpoint that exposes the aircon to ZHA:
+//   Basic, Identify, Thermostat (0x0201), Fan Control (0x0202), OTA client,
+//   and the manufacturer-specific DaiBee cluster 0xFC00 (see DaiBeeCluster.h).
+// ZHA turns Thermostat + Fan Control into a climate entity without a quirk; the
+// DaiBee quirk (zha/daibee.py) adds entities for the 0xFC00 attributes.
 //
 // All methods run in the Zigbee task context.
 
 #include <functional>
 
 #include "esp_zigbee.h"
+
+#include "freertos/FreeRTOS.h"
 
 #include "ac/AcState.h"
 
@@ -33,12 +37,23 @@ public:
     // Thermostat SetpointRaiseLower command.
     ezb_zcl_status_t onSetpointCommand(const ezb_zcl_thermostat_setpoint_message_t &msg);
 
+    // Write to a DaiBee cluster attribute. The stack may report one write through
+    // two callbacks (core set-attr and the custom cluster handler); `path` names
+    // the one used, duplicates are dropped.
+    ezb_zcl_status_t onDaiBeeWrite(uint16_t attr, const void *value, const char *path);
+
 private:
-    void setAttr(uint16_t cluster, uint16_t attr, void *value);
+    void setAttr(uint16_t cluster, uint16_t attr, void *value, uint16_t manufCode = EZB_ZCL_STD_MANUF_CODE);
+    void addDaiBeeCluster(ezb_af_ep_desc_t ep);
 
     CommandSink sink_;
     AcState     last_;          // last state published, used for mode-dependent mapping
     bool        publishing_ = false;
+
+    // Last DaiBee write, to drop the same write arriving through the second callback.
+    uint16_t   lastWriteAttr_  = 0xFFFF;
+    uint8_t    lastWriteValue_ = 0;
+    TickType_t lastWriteTick_  = 0;
 };
 
 } // namespace daibee
