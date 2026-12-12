@@ -1,0 +1,70 @@
+name: Release
+
+# Publishing a GitHub release (tag vX.Y.Z) builds the firmware and attaches:
+#   daibee.zip                 HACS download (integration + OTA file)
+#   daibee-X.Y.Z.zigbee        OTA file for ZHA
+#   daibee-X.Y.Z-full.bin      complete image for the first flash at 0x0
+# Pull requests and "Run workflow" build the same files as a workflow artifact,
+# without a release.
+
+on:
+  release:
+    types: [published]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version for a test build (major.minor.patch)"
+        required: true
+        default: "0.0.1"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version
+        id: version
+        env:
+          EVENT: ${{ github.event_name }}
+          TAG: ${{ github.ref_name }}
+          INPUT: ${{ inputs.version }}
+        run: |
+          case "$EVENT" in
+            release) V="${TAG#v}" ;;
+            workflow_dispatch) V="$INPUT" ;;
+            *) V="0.0.0" ;;
+          esac
+          if ! [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::version must look like 1.2.3 (tag v1.2.3), got '$V'"
+            exit 1
+          fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+
+      - name: Build firmware
+        uses: espressif/esp-idf-ci-action@v1
+        with:
+          esp_idf_version: v5.5.6
+          target: esp32h2
+          command: bash tools/ci_build.sh ${{ steps.version.outputs.version }}
+
+      - name: Package
+        run: python3 tools/package_release.py ${{ steps.version.outputs.version }}
+
+      - name: Attach to release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release upload "$TAG" dist/* --clobber
+
+      - name: Upload test build
+        if: github.event_name != 'release'
+        uses: actions/upload-artifact@v4
+        with:
+          name: daibee-${{ steps.version.outputs.version }}
+          path: dist/*

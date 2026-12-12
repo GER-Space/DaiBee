@@ -5,3 +5,5 @@ managed_components/
 dependencies.lock
 prebuilt/
 __pycache__/
+sdkconfig.release
+dist/

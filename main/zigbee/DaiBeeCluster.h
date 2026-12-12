@@ -2,7 +2,7 @@
 // DaiBee manufacturer-specific cluster 0xFC00 (manufacturer code CONFIG_DAIBEE_MANUF_CODE).
 //
 // Carries what the standard Thermostat / Fan Control clusters cannot express.
-// The ZHA quirk in zha/daibee.py turns these attributes into HA entities; keep
+// The ZHA quirk in custom_components/daibee/quirk.py turns these attributes into HA entities; keep
 // both files in sync.
 //
 //   id      name                   type    access         values

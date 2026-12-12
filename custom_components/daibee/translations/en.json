@@ -1,0 +1,45 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "DaiBee",
+        "description": "Adds the DaiBee quirk to ZHA (fan speed, swing, powerful, econo and extra sensors for DaiBee devices) and copies DaiBee firmware updates into ZHA's OTA folder."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "DaiBee is already set up. One entry covers all DaiBee devices."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "DaiBee options",
+        "data": {
+          "copy_firmware": "Copy firmware updates to the OTA folder",
+          "ota_folder": "OTA folder"
+        },
+        "data_description": {
+          "copy_firmware": "Each DaiBee release contains the firmware for the devices. It is copied into the OTA folder so ZHA can offer it as an update.",
+          "ota_folder": "Folder that ZHA uses as an \"advanced\" OTA provider, relative to the config directory or absolute. See the DaiBee README for the ZHA configuration."
+        }
+      }
+    },
+    "error": {
+      "folder_required": "Enter a folder."
+    }
+  },
+  "issues": {
+    "quirk_not_applied": {
+      "title": "Reload ZHA for DaiBee",
+      "description": "ZHA loaded these DaiBee devices before the DaiBee quirk was registered: {devices}. Fan speed, swing, powerful, econo and the extra sensors are missing until ZHA is reloaded (Settings > Devices & services > Zigbee Home Automation > three dots > Reload) or Home Assistant is restarted. If the entities are still missing afterwards, remove the device in ZHA and pair it again."
+    },
+    "firmware_ready": {
+      "title": "New DaiBee firmware ready",
+      "description": "{files} was copied to {folder} while ZHA was running. ZHA reads the OTA folder at most once a day. Reload ZHA to offer the update now (Settings > Devices & services > Zigbee Home Automation > three dots > Reload). ZHA must use {folder} as an OTA provider, see the DaiBee README."
+    },
+    "quirk_unavailable": {
+      "title": "DaiBee quirk could not be loaded",
+      "description": "The DaiBee quirk needs the Zigbee Home Automation (ZHA) integration and its libraries. Error: {error}"
+    }
+  }
+}

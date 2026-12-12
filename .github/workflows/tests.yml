@@ -1,0 +1,57 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  firmware:
+    name: Firmware (host tests, S21 simulator)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install pyserial
+      - run: bash test/run_tests.sh
+      - run: bash test/run_sim_tests.sh
+
+  quirk:
+    name: Quirk (${{ matrix.zha }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # current zha needs zha-quirks installed next to it; older zha pulled it in
+        zha: ["zha zha-quirks", "zha==1.4.1", "zha==0.0.90"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install ${{ matrix.zha }} pytest pytest-asyncio
+      - run: bash test/run_quirk_tests.sh
+
+  integration:
+    name: Home Assistant integration
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install Home Assistant test harness
+        run: |
+          pip install pytest-homeassistant-custom-component
+          # requirements of ZHA and the components it depends on, as pinned by this HA version
+          python - > ha-requirements.txt <<'PY'
+          import json, pathlib, homeassistant
+          components = pathlib.Path(homeassistant.__file__).parent / "components"
+          for name in ("zha", "usb", "homeassistant_hardware", "hardware"):
+              for req in json.loads((components / name / "manifest.json").read_text()).get("requirements", []):
+                  print(req)
+          PY
+          pip install -r ha-requirements.txt
+      - run: bash test/run_ha_tests.sh

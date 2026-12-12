@@ -1,12 +1,15 @@
 """ZHA quirk for DaiBee, the Zigbee bridge for Daikin aircons with an S21 port.
 
-Install (Home Assistant, ZHA):
+Installed with the DaiBee integration (HACS), which registers this quirk when
+Home Assistant starts. Without the integration, it also works as a plain custom
+quirk:
   1. configuration.yaml:
          zha:
            custom_quirks_path: /config/custom_zha_quirks/
   2. Copy this file to /config/custom_zha_quirks/daibee.py
   3. Restart Home Assistant. If the new entities do not show up, remove the
      DaiBee device in ZHA and pair it again.
+Use one way or the other, not both.
 
 Adds entities for the DaiBee cluster 0xFC00 (firmware: main/zigbee/DaiBeeCluster.h;
 attribute ids and values must stay in sync with it). The climate entity from the
