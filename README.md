@@ -312,3 +312,9 @@ test/run_sim_tests.sh  # real S21Aircon/S21Link/Codec code against tools/s21sim.
 Writes: low -> speed 1, medium -> speed 3, high -> speed 5.
 Exact fan speeds (incl. quiet), swing, powerful and econo: DaiBee cluster, see
 "ZHA quirk" above.
+
+## License
+
+Apache License 2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE).
+`main/zigbee/OtaFileParser.*` and `tools/image_builder_tool.py` come from
+Espressif's esp-zigbee-sdk examples and are CC0-1.0 (public domain).

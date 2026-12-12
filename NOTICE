@@ -1,0 +1,9 @@
+DaiBee
+Copyright 2026 GER-Space and DaiBee contributors
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Contains files from Espressif's esp-zigbee-sdk examples, released under CC0-1.0
+(public domain):
+  main/zigbee/OtaFileParser.c, main/zigbee/OtaFileParser.h
+  tools/image_builder_tool.py
