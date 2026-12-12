@@ -20,6 +20,8 @@ Status of this version:
 | S21 link layer (UART 2400 8E2, framing, checksum escape, ACK/NAK) | done |
 | S21 codec: power/mode/setpoint/fan, swing, powerful, econo, room/outdoor/coil temp, compressor | done, unit tested; not yet tried on a real unit |
 | DaiBee cluster 0xFC00 + ZHA quirk (fan speeds, swing, powerful, econo, sensors) | done, quirk tested against zha 0.0.80, 1.4.1 and 2.5.2; not yet tried in a real HA |
+| Home Assistant integration (HACS): registers the quirk, delivers firmware to ZHA's OTA folder | done, tested with the HA test harness (HA 2026.2); not yet tried in a real HA |
+| Release builds in GitHub Actions (firmware, OTA file, HACS zip) | done |
 
 Built and tested to compile with **ESP-IDF v5.5.6** and **esp-zigbee-lib 2.1.1**.
 
@@ -40,11 +42,17 @@ main/
   zigbee/DaiBeeCluster.* DaiBee cluster 0xFC00: attribute ids and mapping
   zigbee/OtaClient.*     Zigbee OTA client
   util/ResetButton.*     long press -> factory reset
-zha/daibee.py            ZHA quirk: entities for the DaiBee cluster
+custom_components/daibee/  Home Assistant integration (HACS)
+  quirk.py               ZHA quirk: entities for the DaiBee cluster
+  firmware/              OTA file of the release (filled by the release build)
+hacs.json                HACS settings (zip release)
 tools/make_ota.sh        build the .zigbee OTA file for ZHA
+tools/ci_build.sh        release build: firmware X.Y.Z, OTA file, full image
+tools/package_release.py daibee.zip for HACS from the release build
 tools/s21sim.py          S21 indoor unit simulator (Python + pyserial, Windows or Linux)
 test/run_tests.sh        host unit tests: S21 codec, DaiBee cluster mapping (g++ only)
-test/run_quirk_tests.sh  tests for zha/daibee.py (pip install zha zha-quirks pytest pytest-asyncio)
+test/run_quirk_tests.sh  tests for quirk.py (pip install zha zha-quirks pytest pytest-asyncio)
+test/run_ha_tests.sh     tests for the integration (pytest-homeassistant-custom-component)
 test/run_sim_tests.sh    firmware S21 code against the simulator over a pseudo-terminal (Linux/WSL)
 ```
 
@@ -93,19 +101,46 @@ hold the BOOT button for 5 seconds.
 If joining only works next to the coordinator, open the ZHA page of a router
 near the device and use **Add device via this device**.
 
-## ZHA quirk (extra controls)
+## Home Assistant
 
-The climate entity works without a quirk. For everything the standard clusters
-cannot express, install the quirk once per Home Assistant:
+The climate entity works without anything extra. The **DaiBee integration**
+adds everything the standard clusters cannot express (fan speeds, swing,
+powerful, econo, sensors) and brings firmware updates for the devices.
 
-1. `configuration.yaml`:
-   ```yaml
-   zha:
-     custom_quirks_path: /config/custom_zha_quirks/
-   ```
-2. Copy `zha/daibee.py` to `/config/custom_zha_quirks/daibee.py`.
-3. Restart Home Assistant. If the entities below do not appear, remove the
-   DaiBee device in ZHA and pair it again.
+### Install with HACS
+
+1. HACS -> three dots -> **Custom repositories** -> add
+   `https://github.com/GER-Space/DaiBee`, type **Integration**.
+2. Download **DaiBee** in HACS and restart Home Assistant.
+3. Settings -> Devices & services -> **Add integration** -> **DaiBee**.
+
+The integration registers the DaiBee ZHA quirk when Home Assistant starts. It
+has no entities of its own; the new entities appear on the DaiBee devices in
+ZHA. It never reloads ZHA by itself. When ZHA has to be reloaded, it shows a
+**repair** (Settings -> System -> Repairs):
+
+- **Reload ZHA for DaiBee**: ZHA loaded DaiBee devices before the quirk was
+  registered. Reload ZHA (Devices & services -> Zigbee Home Automation -> three
+  dots -> Reload) or restart Home Assistant.
+- **New DaiBee firmware ready**: new firmware was copied to the OTA folder while
+  ZHA was running. Reload ZHA to offer it now (otherwise ZHA reads the folder
+  again within a day).
+
+Both repairs disappear on their own once ZHA has been reloaded. If the
+entities still do not appear after a reload, remove the device in ZHA and pair
+it again, so ZHA sets up reporting for the new attributes.
+
+Options (Devices & services -> DaiBee -> Configure): copy firmware on/off and
+the OTA folder (default `zigbee_ota` in the config directory).
+
+Requires Home Assistant 2025.3 or newer. The integration icon shows from 2026.3.
+
+### Without HACS
+
+Copy `custom_components/daibee` to `/config/custom_components/daibee` and
+restart. Or use only the quirk: set `custom_quirks_path` under `zha:` in
+`configuration.yaml` and copy `custom_components/daibee/quirk.py` there as
+`daibee.py`. Use the integration or the plain quirk, not both.
 
 Entities on the DaiBee device page:
 
@@ -121,7 +156,7 @@ Entities on the DaiBee device page:
 | Aircon connected | binary sensor (diagnostic) | S21 link answers |
 
 ZHA sets up reporting for these attributes when the device is paired with the
-quirk installed. Changes are reported at once; after pairing it can take up to
+quirk active. Changes are reported at once; after pairing it can take up to
 5 minutes until every value has been reported for the first time.
 
 The quirk works with both quirk layouts (`zhaquirks.builder` in current Home
@@ -130,7 +165,7 @@ Assistant, `zigpy.quirks.v2` in older versions).
 ### DaiBee cluster 0xFC00
 
 Manufacturer-specific, manufacturer code `0x131B`, endpoint 1. Defined in
-`main/zigbee/DaiBeeCluster.h`; `zha/daibee.py` must use the same ids and values.
+`main/zigbee/DaiBeeCluster.h`; `custom_components/daibee/quirk.py` must use the same ids and values.
 
 | Id | Name | Type | Access | Values |
 |---|---|---|---|---|
@@ -145,7 +180,8 @@ Manufacturer-specific, manufacturer code `0x131B`, endpoint 1. Defined in
 
 ## OTA updates via ZHA
 
-Once, in `configuration.yaml` on the Home Assistant that the unit is paired to:
+Once, in `configuration.yaml` on the Home Assistant that the unit is paired to
+(ZHA only offers files from a local folder when it is configured like this):
 
 ```yaml
 zha:
@@ -157,18 +193,40 @@ zha:
           warning: I understand I can *destroy* my devices by enabling OTA updates from files. Some OTA updates can be mistakenly applied to the wrong device, breaking it. I am consciously using this at my own risk.
 ```
 
-For each update:
+**With the integration**: each DaiBee release in HACS contains the matching
+firmware. After updating DaiBee in HACS and restarting Home Assistant, the
+integration copies it to `/config/zigbee_ota` (and removes older DaiBee files
+there). DaiBee asks for updates 5 minutes after boot and then daily; the update
+shows up on the device page in ZHA. Click install.
+
+**Manually** (own builds):
 
 1. `idf.py menuconfig` -> DaiBee -> Zigbee -> raise **OTA file version**.
 2. `idf.py build && tools/make_ota.sh`
-3. Copy `build/ota/*.zigbee` to `/config/zigbee_ota` and restart HA.
-4. DaiBee asks for updates 5 minutes after boot and then daily; the update shows
-   up on the device page in HA. Click install.
+3. Copy `build/ota/*.zigbee` to `/config/zigbee_ota` and reload ZHA.
+4. Install the update from the device page.
+
+Release builds use OTA file version `0x00MMmmpp` for version MM.mm.pp. A manual
+build only gets offered if its OTA file version is higher than the installed one.
 
 If a new image cannot boot and join the network, the bootloader rolls back to
 the previous one on the next reset.
 
 **Test one OTA round at home before the trip.**
+
+## Releases
+
+Publishing a GitHub release with a tag `vX.Y.Z` runs `.github/workflows/release.yml`.
+It builds the firmware with the S21 backend (ESP-IDF v5.5.6) and attaches:
+
+| File | For |
+|---|---|
+| `daibee.zip` | HACS: the integration with `firmware/daibee-X.Y.Z.zigbee` |
+| `daibee-X.Y.Z.zigbee` | OTA file for ZHA (manual installs) |
+| `daibee-X.Y.Z-full.bin` | first flash of a new board: `esptool.py --chip esp32h2 write_flash 0x0 daibee-X.Y.Z-full.bin` |
+
+HACS offers the latest releases as updates. Pull requests build the same files
+as a workflow artifact (version 0.0.0) to check that everything compiles.
 
 ## Switching to the real aircon
 
