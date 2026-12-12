@@ -1,5 +1,5 @@
 // Host unit tests for the DaiBee cluster mapping (main/zigbee/DaiBeeCluster.*).
-// The attribute values here must match zha/daibee.py.
+// The attribute values here must match custom_components/daibee/quirk.py.
 
 #include <cstdio>
 

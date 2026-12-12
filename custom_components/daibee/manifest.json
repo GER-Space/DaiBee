@@ -1,0 +1,13 @@
+{
+  "domain": "daibee",
+  "name": "DaiBee",
+  "codeowners": ["@GER-Space"],
+  "config_flow": true,
+  "documentation": "https://github.com/GER-Space/DaiBee#home-assistant",
+  "integration_type": "service",
+  "iot_class": "calculated",
+  "issue_tracker": "https://github.com/GER-Space/DaiBee/issues",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "0.1.0"
+}

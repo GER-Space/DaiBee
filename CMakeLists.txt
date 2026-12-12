@@ -7,6 +7,11 @@ if(DEFINED ENV{DAIBEE_ZIGBEE_LIB})
     list(APPEND EXTRA_COMPONENT_DIRS "$ENV{DAIBEE_ZIGBEE_LIB}")
 endif()
 
-set(PROJECT_VER "0.1.0")
+# Release builds set the version (tools/ci_build.sh); local builds use the default.
+if(DEFINED ENV{DAIBEE_VERSION})
+    set(PROJECT_VER "$ENV{DAIBEE_VERSION}")
+else()
+    set(PROJECT_VER "0.1.0-dev")
+endif()
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(daibee)

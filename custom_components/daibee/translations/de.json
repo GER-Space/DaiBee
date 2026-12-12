@@ -1,0 +1,45 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "DaiBee",
+        "description": "Fügt ZHA den DaiBee-Quirk hinzu (Lüfterstufe, Swing, Powerful, Econo und zusätzliche Sensoren für DaiBee-Geräte) und kopiert DaiBee-Firmware-Updates in den OTA-Ordner von ZHA."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "DaiBee ist bereits eingerichtet. Ein Eintrag gilt für alle DaiBee-Geräte."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "DaiBee-Optionen",
+        "data": {
+          "copy_firmware": "Firmware-Updates in den OTA-Ordner kopieren",
+          "ota_folder": "OTA-Ordner"
+        },
+        "data_description": {
+          "copy_firmware": "Jede DaiBee-Version enthält die Firmware für die Geräte. Sie wird in den OTA-Ordner kopiert, damit ZHA sie als Update anbieten kann.",
+          "ota_folder": "Ordner, den ZHA als „advanced“ OTA-Provider nutzt, relativ zum Konfigurationsordner oder absolut. Die ZHA-Konfiguration steht in der DaiBee-README."
+        }
+      }
+    },
+    "error": {
+      "folder_required": "Bitte einen Ordner angeben."
+    }
+  },
+  "issues": {
+    "quirk_not_applied": {
+      "title": "ZHA für DaiBee neu laden",
+      "description": "ZHA hat diese DaiBee-Geräte geladen, bevor der DaiBee-Quirk registriert war: {devices}. Lüfterstufe, Swing, Powerful, Econo und die zusätzlichen Sensoren fehlen, bis ZHA neu geladen wird (Einstellungen > Geräte & Dienste > Zigbee Home Automation > drei Punkte > Neu laden) oder Home Assistant neu startet. Fehlen die Entitäten danach immer noch, das Gerät in ZHA entfernen und neu koppeln."
+    },
+    "firmware_ready": {
+      "title": "Neue DaiBee-Firmware bereit",
+      "description": "{files} wurde nach {folder} kopiert, während ZHA lief. ZHA liest den OTA-Ordner höchstens einmal am Tag. ZHA neu laden, damit das Update sofort angeboten wird (Einstellungen > Geräte & Dienste > Zigbee Home Automation > drei Punkte > Neu laden). ZHA muss {folder} als OTA-Provider nutzen, siehe DaiBee-README."
+    },
+    "quirk_unavailable": {
+      "title": "DaiBee-Quirk konnte nicht geladen werden",
+      "description": "Der DaiBee-Quirk braucht die Integration Zigbee Home Automation (ZHA) und ihre Bibliotheken. Fehler: {error}"
+    }
+  }
+}

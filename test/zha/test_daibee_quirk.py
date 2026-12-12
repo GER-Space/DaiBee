@@ -1,4 +1,4 @@
-"""Tests for zha/daibee.py against the installed zigpy / zha / zha-quirks.
+"""Tests for custom_components/daibee/quirk.py against the installed zigpy / zha / zha-quirks.
 
 The quirk is loaded the way Home Assistant loads custom quirks
 (zhaquirks.setup(custom_quirks_path)), applied to a device with DaiBee's
@@ -24,7 +24,7 @@ from zigpy.zcl import foundation
 
 import zhaquirks
 
-QUIRK_FILE = os.path.join(os.path.dirname(__file__), "..", "..", "zha", "daibee.py")
+QUIRK_FILE = os.path.join(os.path.dirname(__file__), "..", "..", "custom_components", "daibee", "quirk.py")
 MANUF_CODE = 0x131B
 CLUSTER_ID = 0xFC00
 

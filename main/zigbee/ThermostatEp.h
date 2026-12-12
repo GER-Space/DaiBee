@@ -3,7 +3,7 @@
 //   Basic, Identify, Thermostat (0x0201), Fan Control (0x0202), OTA client,
 //   and the manufacturer-specific DaiBee cluster 0xFC00 (see DaiBeeCluster.h).
 // ZHA turns Thermostat + Fan Control into a climate entity without a quirk; the
-// DaiBee quirk (zha/daibee.py) adds entities for the 0xFC00 attributes.
+// DaiBee quirk (custom_components/daibee/quirk.py) adds entities for the 0xFC00 attributes.
 //
 // All methods run in the Zigbee task context.
 
