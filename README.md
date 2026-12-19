@@ -86,6 +86,27 @@ idf.py -p /dev/ttyUSB0 erase-flash flash monitor
 `erase-flash` is only needed the first time (clears old Zigbee network data).
 Exit the monitor with `Ctrl+]`.
 
+### Settings for own builds
+
+`sdkconfig.defaults` holds the settings release builds use. An existing
+`sdkconfig` is not updated when the defaults change: after pulling a new version
+either delete `sdkconfig` (and run `idf.py set-target esp32h2` again) or set the
+new options in `idf.py menuconfig` yourself.
+
+| Setting | Where in `idf.py menuconfig` | Release builds |
+|---|---|---|
+| Aircon backend | DaiBee -> Aircon backend: **Daikin S21 over UART** or fake aircon | S21 |
+| S21 UART, RX/TX GPIO, inversion, poll interval | DaiBee -> S21 UART | UART1, GPIO10/11, no inversion, 3 s |
+| OTA file version (own OTA files must count up) | DaiBee -> Zigbee -> OTA file version | set from the release version |
+| Factory reset button GPIO and hold time | DaiBee -> Factory reset button | GPIO9 (BOOT), 5 s |
+| Log level (raw S21 frames at Debug) | Component config -> Log -> Log Level -> Default log verbosity | Info |
+| CPU load for the diagnostics (firmware 0.3.0+) | Component config -> FreeRTOS -> Kernel -> **Enable FreeRTOS to collect run time stats** | on |
+
+Without the run time stats the firmware works normally, only the CPU load
+sensor in Home Assistant stays unknown. The release build adds the S21 backend
+on top of `sdkconfig.defaults` (`sdkconfig.release`, written by
+`tools/ci_build.sh`).
+
 ## Pair with ZHA
 
 1. In Home Assistant: Settings -> Devices -> Zigbee -> Add device.
