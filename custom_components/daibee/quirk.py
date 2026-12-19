@@ -128,6 +128,8 @@ class DaiBeeCluster(CustomCluster):
         cpu_load = _attr(0x0022, t.uint8_t)
         uptime = _attr(0x0023, t.uint32_t)
         reset_reason = _attr(0x0024, ResetReason)
+        run_hours = _attr(0x0030, t.uint32_t)
+        compressor_hours = _attr(0x0031, t.uint32_t)
 
 
 def _temperature(value: int) -> float | None:
@@ -152,6 +154,7 @@ _TEMPERATURE = ReportingConfig(min_interval=10, max_interval=300, reportable_cha
 _HEAP = ReportingConfig(min_interval=60, max_interval=3600, reportable_change=1024)
 _CPU = ReportingConfig(min_interval=60, max_interval=3600, reportable_change=2)
 _UPTIME = ReportingConfig(min_interval=60, max_interval=3600, reportable_change=3600)
+_HOURS = ReportingConfig(min_interval=60, max_interval=3600, reportable_change=1)
 _RESET = ReportingConfig(min_interval=0, max_interval=3600, reportable_change=1)
 
 _A = DaiBeeCluster.AttributeDefs
@@ -244,6 +247,46 @@ _A = DaiBeeCluster.AttributeDefs
         reporting_config=_CONTROL,
         translation_key="daibee_aircon_connected",
         fallback_name="Aircon connected",
+    )
+    # Running hours, kept on the board across restarts. For a filter cleaning reminder:
+    # automate on "Running hours" and press "Reset running hours" after cleaning.
+    .sensor(
+        _A.run_hours.name,
+        DAIBEE_CLUSTER_ID,
+        entity_type=EntityType.STANDARD,
+        device_class=SensorDeviceClass.DURATION,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        unit="h",
+        reporting_config=_HOURS,
+        translation_key="daibee_run_hours",
+        fallback_name="Running hours",
+    )
+    .sensor(
+        _A.compressor_hours.name,
+        DAIBEE_CLUSTER_ID,
+        entity_type=EntityType.DIAGNOSTIC,
+        device_class=SensorDeviceClass.DURATION,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        unit="h",
+        reporting_config=_HOURS,
+        translation_key="daibee_compressor_hours",
+        fallback_name="Compressor hours",
+    )
+    .write_attr_button(
+        _A.run_hours.name,
+        0,
+        DAIBEE_CLUSTER_ID,
+        unique_id_suffix="reset_run_hours",
+        translation_key="daibee_reset_run_hours",
+        fallback_name="Reset running hours",
+    )
+    .write_attr_button(
+        _A.compressor_hours.name,
+        0,
+        DAIBEE_CLUSTER_ID,
+        unique_id_suffix="reset_compressor_hours",
+        translation_key="daibee_reset_compressor_hours",
+        fallback_name="Reset compressor hours",
     )
     .sensor(
         _A.free_heap.name,

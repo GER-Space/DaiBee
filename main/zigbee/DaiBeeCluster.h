@@ -20,10 +20,13 @@
 //   0x0022  cpu_load               uint8   R, report      %, last minute; 0xFF = unknown
 //   0x0023  uptime                 uint32  R, report      seconds since boot
 //   0x0024  reset_reason           enum8   R, report      see ResetReason
+//   0x0030  run_hours              uint32  R/W, report    hours the unit was on; write to set (0 = reset)
+//   0x0031  compressor_hours       uint32  R/W, report    hours the compressor ran; write to set
 //
 // This file is plain C++ (no ESP-IDF), so the mapping is unit tested on the host.
 
 #include <cstdint>
+#include <optional>
 
 #include "ac/AcState.h"
 
@@ -46,6 +49,8 @@ constexpr uint16_t MinFreeHeap         = 0x0021;
 constexpr uint16_t CpuLoad             = 0x0022;
 constexpr uint16_t Uptime              = 0x0023;
 constexpr uint16_t ResetReasonAttr     = 0x0024;
+constexpr uint16_t RunHours            = 0x0030;
+constexpr uint16_t CompressorHours     = 0x0031;
 } // namespace attr
 
 enum class FanSpeed : uint8_t { Auto = 0, Quiet = 1, Speed1 = 2, Speed2 = 3, Speed3 = 4, Speed4 = 5, Speed5 = 6 };
@@ -79,6 +84,22 @@ struct Diagnostics {
 
 // CPU load in percent from the idle task's share of a time window.
 uint8_t cpuLoadPercent(uint64_t idleDelta, uint64_t totalDelta);
+
+// Running-hours counters (util/RunHours), kept by the board across restarts.
+enum class RunCounterId : uint8_t { Unit, Compressor };
+
+// The unit counts while it is switched on (the indoor fan runs: that is what clogs the
+// filter), the compressor while it runs. Nothing counts while the aircon does not answer.
+inline bool unitRunning(const AcState &s) { return s.online && s.power; }
+inline bool compressorRunning(const AcState &s) { return s.online && s.compressorOn; }
+
+struct RunHoursWrite {
+    RunCounterId counter;
+    uint32_t     hours;
+};
+
+// A write to run_hours / compressor_hours (value points to a uint32). Empty for other attributes.
+std::optional<RunHoursWrite> runHoursWrite(uint16_t attrId, const void *value);
 
 // Attribute values for one AcState, in ZCL representation (bool = uint8_t 0/1).
 struct Values {

@@ -161,6 +161,8 @@ def test_cluster_definition(quirked):
         "cpu_load": (0x0022, UINT8),
         "uptime": (0x0023, UINT32),
         "reset_reason": (0x0024, ENUM8),
+        "run_hours": (0x0030, UINT32),
+        "compressor_hours": (0x0031, UINT32),
     }
     for name, (attr_id, dtype) in expected.items():
         attr = c.find_attribute(name)
@@ -191,6 +193,10 @@ def test_entities(quirked):
         "cpu_load": ("Sensor", "CPU load"),
         "uptime": ("Sensor", "Uptime"),
         "reset_reason": ("EnumSensor", "Last restart reason"),
+        "run_hours": ("Sensor", "Running hours"),
+        "compressor_hours": ("Sensor", "Compressor hours"),
+        "reset_run_hours": ("WriteAttributeButton", "Reset running hours"),
+        "reset_compressor_hours": ("WriteAttributeButton", "Reset compressor hours"),
     }
     assert set(entities) == set(expected)
     for suffix, (cls, name) in expected.items():
@@ -198,11 +204,13 @@ def test_entities(quirked):
         assert entities[suffix]._attr_fallback_name == name, suffix
 
     # Controls are regular entities, the technical values are diagnostics.
-    for suffix in ("ac_mode", "fan_speed", "swing", "powerful", "econo", "outdoor_temperature"):
+    for suffix in ("ac_mode", "fan_speed", "swing", "powerful", "econo", "outdoor_temperature", "run_hours"):
         assert entities[suffix]._attr_entity_category is None, suffix
     for suffix in ("coil_temperature", "compressor_frequency", "aircon_connected", "free_heap", "min_free_heap",
-                   "cpu_load", "uptime", "reset_reason"):
+                   "cpu_load", "uptime", "reset_reason", "compressor_hours"):
         assert str(entities[suffix]._attr_entity_category).endswith("diagnostic"), suffix
+    for suffix in ("reset_run_hours", "reset_compressor_hours"):
+        assert str(entities[suffix]._attr_entity_category).endswith("config"), suffix
 
     assert options(entities["fan_speed"]) == ["Auto", "Quiet", "Speed 1", "Speed 2", "Speed 3", "Speed 4", "Speed 5"]
     assert options(entities["swing"]) == ["Off", "Vertical", "Horizontal", "Both"]
@@ -214,11 +222,14 @@ def test_every_entity_binds_and_configures_reporting(quirked):
     if not hasattr(next(iter(entities.values())), "_server_cluster_config"):
         pytest.skip("older ZHA configures reporting through cluster handlers")
     for suffix, e in entities.items():
+        if suffix.startswith("reset_") and suffix != "reset_reason":
+            continue  # buttons only write
         cfg = e._server_cluster_config[CLUSTER_ID]
         assert cfg.bind, suffix
         attr_cfg = cfg.attributes[suffix]
         assert attr_cfg.reporting is not None, suffix
-        diagnostic = suffix in ("free_heap", "min_free_heap", "cpu_load", "uptime", "reset_reason")
+        diagnostic = suffix in ("free_heap", "min_free_heap", "cpu_load", "uptime", "reset_reason", "run_hours",
+                                "compressor_hours")
         assert attr_cfg.reporting.max_interval == (3600 if diagnostic else 300), suffix
 
 
@@ -282,6 +293,25 @@ async def test_switch_write_frames(quirked, suffix, attr_id):
     assert sw.is_on
     assert await _capture_write(qdev, sw.async_turn_off) == (attr_id, BOOL, b"\x00")
     assert not sw.is_on
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("suffix,attr_id", [("reset_run_hours", 0x0030), ("reset_compressor_hours", 0x0031)])
+async def test_reset_buttons_write_zero(quirked, suffix, attr_id):
+    qdev, entities = quirked
+    assert await _capture_write(qdev, entities[suffix].async_press) == (attr_id, UINT32, b"\x00\x00\x00\x00")
+
+
+def test_run_hours_reports(quirked):
+    qdev, entities = quirked
+    deliver(
+        qdev,
+        report_frame([(0x0030, UINT32, (251).to_bytes(4, "little")), (0x0031, UINT32, (97).to_bytes(4, "little"))]),
+    )
+    assert entities["run_hours"].native_value == 251
+    assert entities["compressor_hours"].native_value == 97
+    assert str(entities["run_hours"]._attr_native_unit_of_measurement) == "h"
+    assert str(entities["run_hours"]._attr_state_class).lower().endswith("total_increasing")
 
 
 @pytest.mark.asyncio

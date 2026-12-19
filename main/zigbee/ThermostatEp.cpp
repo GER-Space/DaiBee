@@ -309,6 +309,8 @@ void ThermostatEp::addDaiBeeCluster(ezb_af_ep_desc_t ep)
         {cluster::attr::CpuLoad, EZB_ZCL_ATTR_TYPE_UINT8, ro, &cpuUnknown},
         {cluster::attr::Uptime, EZB_ZCL_ATTR_TYPE_UINT32, ro, &zero32},
         {cluster::attr::ResetReasonAttr, EZB_ZCL_ATTR_TYPE_ENUM8, ro, &resetReason},
+        {cluster::attr::RunHours, EZB_ZCL_ATTR_TYPE_UINT32, rw, &zero32},
+        {cluster::attr::CompressorHours, EZB_ZCL_ATTR_TYPE_UINT32, rw, &zero32},
     };
     for (const auto &a : attrs) {
         ESP_ERROR_CHECK(ezb_zcl_custom_cluster_desc_add_manuf_attr(desc, a.id, a.type, a.access, mc, a.value));
@@ -333,10 +335,28 @@ void ThermostatEp::publishDiagnostics(const cluster::Diagnostics &d)
     publishing_ = false;
 }
 
+void ThermostatEp::publishRunHours(uint32_t unitHours, uint32_t compressorHours)
+{
+    publishing_       = true;
+    const uint16_t mc = CONFIG_DAIBEE_MANUF_CODE;
+    setAttr(cluster::kClusterId, cluster::attr::RunHours, &unitHours, mc);
+    setAttr(cluster::kClusterId, cluster::attr::CompressorHours, &compressorHours, mc);
+    publishing_ = false;
+}
+
 ezb_zcl_status_t ThermostatEp::onDaiBeeWrite(uint16_t attr, const void *value, const char *path)
 {
     if (publishing_) {
         return EZB_ZCL_STATUS_SUCCESS; // our own update, not a request
+    }
+    if (auto w = cluster::runHoursWrite(attr, value)) {
+        // Setting a counter twice (both callbacks) does no harm, so no dedupe here.
+        ESP_LOGI(TAG, "DaiBee write 0x%04x = %lu (via %s) -> run hours", attr,
+                 static_cast<unsigned long>(w->hours), path);
+        if (runHoursSink_) {
+            runHoursSink_(*w);
+        }
+        return EZB_ZCL_STATUS_SUCCESS;
     }
     AcCommand cmd;
     switch (cluster::fromWrite(attr, value, cmd)) {

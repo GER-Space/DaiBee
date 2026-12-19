@@ -24,7 +24,13 @@ public:
 
     using CommandSink = std::function<void(const AcCommand &)>;
 
+    // Write to run_hours / compressor_hours. Called inside the stack's write callback:
+    // hand the work to the Zigbee task queue, do not set attributes from here.
+    using RunHoursSink = std::function<void(const cluster::RunHoursWrite &)>;
+
     explicit ThermostatEp(CommandSink sink) : sink_(std::move(sink)) {}
+
+    void setRunHoursSink(RunHoursSink sink) { runHoursSink_ = std::move(sink); }
 
     // Build the endpoint descriptor (clusters + attributes).
     ezb_af_ep_desc_t createEndpoint();
@@ -46,11 +52,15 @@ public:
     // Board health (free heap, CPU load, ...) into the DaiBee cluster. Zigbee task only.
     void publishDiagnostics(const cluster::Diagnostics &d);
 
+    // Running-hours counters into the DaiBee cluster. Zigbee task only.
+    void publishRunHours(uint32_t unitHours, uint32_t compressorHours);
+
 private:
     void setAttr(uint16_t cluster, uint16_t attr, void *value, uint16_t manufCode = EZB_ZCL_STD_MANUF_CODE);
     void addDaiBeeCluster(ezb_af_ep_desc_t ep);
 
-    CommandSink sink_;
+    CommandSink  sink_;
+    RunHoursSink runHoursSink_;
     AcState     last_;          // last state published, used for mode-dependent mapping
     bool        publishing_ = false;
 

@@ -154,6 +154,10 @@ Entities on the DaiBee device page:
 | Outdoor temperature | sensor | °C |
 | Coil temperature | sensor (diagnostic) | °C |
 | Compressor frequency | sensor (diagnostic) | Hz |
+| Running hours | sensor | hours the unit was switched on, kept by the board |
+| Reset running hours | button (config) | sets Running hours to 0, e.g. after cleaning the filter |
+| Compressor hours | sensor (diagnostic) | hours the compressor ran, kept by the board |
+| Reset compressor hours | button (config) | sets Compressor hours to 0 |
 | Aircon connected | binary sensor (diagnostic) | S21 link answers |
 | Free memory | sensor (diagnostic) | bytes of free heap on the board |
 | Lowest free memory | sensor (diagnostic) | lowest free heap since the last restart |
@@ -164,13 +168,6 @@ Entities on the DaiBee device page:
 ZHA sets up reporting for these attributes when the device is paired with the
 quirk active.
 
-The board values (memory, CPU load, uptime, restart reason) come with firmware
-0.3.0. The board samples them once a minute and reports them at most once a
-minute, at least once an hour. After updating, click **Reconfigure** on the
-device page once so ZHA sets up their reporting. A restart reason of Crash,
-Watchdog or Brownout, or a lowest free memory that keeps falling, is worth a
-look at the debug log (Brownout usually means the 5 V supply sags).
-
 Since firmware 0.2.1 the thermostat's setpoints, system mode and running state
 and the fan mode are reported too (the ZCL spec marks them as not reportable,
 so before that HA only saw changes made from HA). After updating a device from
@@ -179,6 +176,50 @@ so before that HA only saw changes made from HA). After updating a device from
 
 The quirk works with both quirk layouts (`zhaquirks.builder` in current Home
 Assistant, `zigpy.quirks.v2` in older versions).
+
+After updating to 0.3.0 (running hours, board diagnostics), click
+**Reconfigure** on the device page once more so ZHA sets up reporting for the
+new attributes.
+
+### Running hours and filter cleaning reminder
+
+The S21 port has no operating hours or filter sign, so DaiBee counts them itself
+(firmware 0.3.0 and newer): **Running hours** grows while the unit is switched on
+(the indoor fan runs, which is what clogs the filter), **Compressor hours** while
+the compressor runs. Nothing is counted while the aircon does not answer. The
+board saves both counters every 10 minutes, so a restart or power cut loses at
+most 10 minutes.
+
+A cleaning reminder in HA, as an automation (adjust the entity ids and the
+interval; Daikin's manuals suggest cleaning the filter about every two weeks
+of use):
+
+```yaml
+alias: Bedroom aircon filter cleaning
+triggers:
+  - trigger: numeric_state
+    entity_id: sensor.bedroom_aircon_running_hours
+    above: 250
+actions:
+  - action: persistent_notification.create
+    data:
+      title: Aircon filter
+      message: >-
+        The bedroom aircon ran {{ states('sensor.bedroom_aircon_running_hours') }} hours
+        since the last cleaning. Clean the filter, then press "Reset running hours".
+```
+
+To start from a known value instead of 0, write the hours to attribute `0x0030`
+(`compressor_hours`: `0x0031`) with **Manage Zigbee device → Clusters →
+DaiBeeCluster** on the device page (manufacturer code `0x131B`).
+
+### Board diagnostics
+
+The board values (memory, CPU load, uptime, restart reason) come with firmware
+0.3.0. The board samples them once a minute and reports them at most once a
+minute, at least once an hour. A restart reason of Crash,
+Watchdog or Brownout, or a lowest free memory that keeps falling, is worth a
+look at the debug log (Brownout usually means the 5 V supply sags).
 
 ### DaiBee cluster 0xFC00
 
@@ -201,6 +242,8 @@ Manufacturer-specific, manufacturer code `0x131B`, endpoint 1. Defined in
 | 0x0022 | cpu_load | uint8 | R, report | %, 0xFF unknown (firmware built without FreeRTOS run-time stats) |
 | 0x0023 | uptime | uint32 | R, report | seconds |
 | 0x0024 | reset_reason | enum8 | R, report | 0 unknown, 1 power on, 2 external, 3 software, 4 crash, 5 watchdog, 6 brownout, 7 other |
+| 0x0030 | run_hours | uint32 | R/W, report | hours the unit was on; write to set (0 = reset), kept in NVS |
+| 0x0031 | compressor_hours | uint32 | R/W, report | hours the compressor ran; write to set, kept in NVS |
 
 ## OTA updates via ZHA
 
