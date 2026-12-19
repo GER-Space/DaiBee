@@ -151,6 +151,7 @@ def test_cluster_definition(quirked):
         "swing": (0x0001, ENUM8),
         "powerful": (0x0002, BOOL),
         "econo": (0x0003, BOOL),
+        "ac_mode": (0x0004, ENUM8),
         "compressor_frequency": (0x0010, UINT16),
         "coil_temperature": (0x0011, INT16),
         "outdoor_temperature": (0x0012, INT16),
@@ -171,6 +172,7 @@ def test_cluster_definition(quirked):
 def test_entities(quirked):
     _, entities = quirked
     expected = {
+        "ac_mode": ("ZCLEnumSelectEntity", "Mode"),
         "fan_speed": ("ZCLEnumSelectEntity", "Fan speed"),
         "swing": ("ZCLEnumSelectEntity", "Swing"),
         "powerful": ("ConfigurableAttributeSwitch", "Powerful"),
@@ -186,13 +188,14 @@ def test_entities(quirked):
         assert entities[suffix]._attr_fallback_name == name, suffix
 
     # Controls are regular entities, the technical values are diagnostics.
-    for suffix in ("fan_speed", "swing", "powerful", "econo", "outdoor_temperature"):
+    for suffix in ("ac_mode", "fan_speed", "swing", "powerful", "econo", "outdoor_temperature"):
         assert entities[suffix]._attr_entity_category is None, suffix
     for suffix in ("coil_temperature", "compressor_frequency", "aircon_connected"):
         assert str(entities[suffix]._attr_entity_category).endswith("diagnostic"), suffix
 
     assert options(entities["fan_speed"]) == ["Auto", "Quiet", "Speed 1", "Speed 2", "Speed 3", "Speed 4", "Speed 5"]
     assert options(entities["swing"]) == ["Off", "Vertical", "Horizontal", "Both"]
+    assert options(entities["ac_mode"]) == ["Off", "Auto", "Cool", "Heat", "Dry", "Fan only"]
 
 
 def test_every_entity_binds_and_configures_reporting(quirked):
@@ -237,6 +240,17 @@ async def test_fan_speed_write_frame(quirked, option, value):
     attr_id, dtype, payload = await _capture_write(qdev, lambda: entities["fan_speed"].async_select_option(option))
     assert (attr_id, dtype, payload) == (0x0000, ENUM8, bytes([value]))
     assert entities["fan_speed"].current_option == option
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "option,value", [("Off", 0), ("Auto", 1), ("Cool", 2), ("Heat", 3), ("Dry", 4), ("Fan only", 5)]
+)
+async def test_mode_write_frame(quirked, option, value):
+    qdev, entities = quirked
+    attr_id, dtype, payload = await _capture_write(qdev, lambda: entities["ac_mode"].async_select_option(option))
+    assert (attr_id, dtype, payload) == (0x0004, ENUM8, bytes([value]))
+    assert entities["ac_mode"].current_option == option
 
 
 @pytest.mark.asyncio
@@ -295,6 +309,7 @@ def test_reports_update_entities(quirked):
                 (0x0001, ENUM8, b"\x03"),                        # swing both
                 (0x0002, BOOL, b"\x01"),                         # powerful
                 (0x0003, BOOL, b"\x00"),                         # econo off
+                (0x0004, ENUM8, b"\x04"),                        # dry
                 (0x0010, UINT16, (54).to_bytes(2, "little")),    # 54 Hz
                 (0x0011, INT16, (1200).to_bytes(2, "little")),   # coil 12.0 C
                 (0x0012, INT16, (-550).to_bytes(2, "little", signed=True)),  # outdoor -5.5 C
@@ -306,6 +321,7 @@ def test_reports_update_entities(quirked):
     assert entities["swing"].current_option == "Both"
     assert entities["powerful"].is_on
     assert not entities["econo"].is_on
+    assert entities["ac_mode"].current_option == "Dry"
     assert entities["compressor_frequency"].native_value == 54
     assert entities["coil_temperature"].native_value == 12.0
     assert entities["outdoor_temperature"].native_value == -5.5

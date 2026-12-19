@@ -10,6 +10,7 @@
 //   0x0001  swing                  enum8   R/W, report    0 off, 1 vertical, 2 horizontal, 3 both
 //   0x0002  powerful               bool    R/W, report
 //   0x0003  econo                  bool    R/W, report
+//   0x0004  ac_mode                enum8   R/W, report    0 off, 1 auto, 2 cool, 3 heat, 4 dry, 5 fan only
 //   0x0010  compressor_frequency   uint16  R, report      Hz
 //   0x0011  coil_temperature       int16   R, report      0.01 C, 0x8000 = unknown
 //   0x0012  outdoor_temperature    int16   R, report      0.01 C, 0x8000 = unknown
@@ -30,6 +31,7 @@ constexpr uint16_t FanSpeed            = 0x0000;
 constexpr uint16_t Swing               = 0x0001;
 constexpr uint16_t Powerful            = 0x0002;
 constexpr uint16_t Econo               = 0x0003;
+constexpr uint16_t AcModeAttr          = 0x0004;
 constexpr uint16_t CompressorFrequency = 0x0010;
 constexpr uint16_t CoilTemperature     = 0x0011;
 constexpr uint16_t OutdoorTemperature  = 0x0012;
@@ -38,6 +40,8 @@ constexpr uint16_t AirconConnected     = 0x0013;
 
 enum class FanSpeed : uint8_t { Auto = 0, Quiet = 1, Speed1 = 2, Speed2 = 3, Speed3 = 4, Speed4 = 5, Speed5 = 6 };
 enum class Swing : uint8_t { Off = 0, Vertical = 1, Horizontal = 2, Both = 3 };
+// Power and mode in one value, so HA can select dry and fan only (ZHA's climate entity cannot).
+enum class Mode : uint8_t { Off = 0, Auto = 1, Cool = 2, Heat = 3, Dry = 4, FanOnly = 5 };
 
 constexpr int16_t kTempUnknown = static_cast<int16_t>(0x8000);
 
@@ -47,6 +51,7 @@ struct Values {
     uint8_t  swing;
     uint8_t  powerful;
     uint8_t  econo;
+    uint8_t  mode;
     uint16_t compressorFrequency;
     int16_t  coilTemperature;
     int16_t  outdoorTemperature;

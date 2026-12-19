@@ -77,6 +77,17 @@ def _attr(attr_id: int, attr_type: type) -> ZCLAttributeDef:
         return ZCLAttributeDef(id=attr_id, type=attr_type, is_manufacturer_specific=True)
 
 
+class AcMode(t.enum8):
+    """Power and operating mode; unlike ZHA's climate entity it includes dry and fan only."""
+
+    Off = 0
+    Auto = 1
+    Cool = 2
+    Heat = 3
+    Dry = 4
+    Fan_only = 5
+
+
 class DaiBeeCluster(CustomCluster):
     """DaiBee manufacturer-specific cluster."""
 
@@ -92,6 +103,7 @@ class DaiBeeCluster(CustomCluster):
         swing = _attr(0x0001, Swing)
         powerful = _attr(0x0002, t.Bool)
         econo = _attr(0x0003, t.Bool)
+        ac_mode = _attr(0x0004, AcMode)
         compressor_frequency = _attr(0x0010, t.uint16_t)
         coil_temperature = _attr(0x0011, t.int16s)
         outdoor_temperature = _attr(0x0012, t.int16s)
@@ -115,6 +127,15 @@ _A = DaiBeeCluster.AttributeDefs
 (
     QuirkBuilder(DAIBEE_MANUFACTURER, DAIBEE_MODEL)
     .replaces(DaiBeeCluster)
+    .enum(
+        _A.ac_mode.name,
+        AcMode,
+        DAIBEE_CLUSTER_ID,
+        entity_type=EntityType.STANDARD,
+        reporting_config=_CONTROL,
+        translation_key="daibee_mode",
+        fallback_name="Mode",
+    )
     .enum(
         _A.fan_speed.name,
         FanSpeed,
