@@ -240,26 +240,34 @@ no inversion (the level shifter does not invert).
 
 The BerryBase LLC-35 has two kinds of channels:
 
-- **TX channels** (TXI on the LV side, TXO on the HV side): MOSFET, shift in
-  both directions.
-- **RX channels** (RXI on the HV side, RXO on the LV side): only a resistor
-  divider, 5 V -> 3.3 V. They cannot raise the ESP32's 3.3 V TX to 5 V.
+- **TX channel** (TXI on the LV side, TXO on the HV side): a MOSFET, so it can
+  raise 3.3 V to 5 V. **The ESP32's TX (GPIO11) must use a TX channel.**
+- **RX channel** (RXI on the HV side, RXO on the LV side): only a resistor
+  divider, 5 V -> 3.3 V. Fine for signals going *to* the ESP32, useless in the
+  other direction.
 
-Use the **two TX channels**, one per signal, and leave the RX pins unused.
-Power: HV = 5 V, LV = 3V3 from the board, GND on both sides.
+Tested wiring: data to the ESP32 through the **RX channel**, data from the
+ESP32 through a **TX channel**. Power: HV = 5 V, LV = 3V3 from the board, GND
+on both sides.
 
 ### Wiring at the aircon
 
 | S21 pin | Connection |
 |---|---|
 | 1 | not connected |
-| 2 (aircon TX) | -> TX channel 1, HV side (TXO) -> LV side (TXI) -> GPIO10 |
-| 3 (aircon RX) | <- TX channel 2, HV side (TXO) <- LV side (TXI) <- GPIO11 |
+| 2 (aircon TX) | -> RX channel, HV side (RXI) -> LV side (RXO) -> GPIO10 |
+| 3 (aircon RX) | <- TX channel, HV side (TXO) <- LV side (TXI) <- GPIO11 |
 | 4 (12-14 V) | -> buck converter IN; buck 5 V OUT -> board 5V0 and shifter HV |
 | 5 (GND) | -> buck GND, board GND, shifter GND (both sides) |
 
 Board 3V3 -> shifter LV. Never connect USB while the board runs from the buck
 converter. Check the S21 pinout of your unit before connecting.
+
+If DaiBee receives nothing from the unit (log: only timeouts, no `RX` frames),
+move S21 pin 2 from the RX channel to the second TX channel (TXO -> TXI ->
+GPIO10). The TX channels have pull-up resistors on both sides, so they also
+work if the unit's output only pulls the line low (open drain); the RX
+channel's divider does not.
 
 Test against a simulator first (USB-TTL adapter on 5 V), see below.
 
@@ -274,11 +282,10 @@ idf.py menuconfig   # Component config -> Log -> Log Level -> Default log verbos
 `tools/s21sim.py` pretends to be a Daikin indoor unit. It runs on Windows
 directly (no WSL needed) or on Linux, and needs Python 3.8+ and pyserial.
 
-Wiring (both signals through the shifter's **TX channels**, see "Level
-shifter" above): USB-TTL adapter (jumper on 5 V) TXD -> TX channel 1 HV side
-(TXO) -> LV side (TXI) -> GPIO10; GPIO11 -> TX channel 2 LV side (TXI) -> HV
-side (TXO) -> adapter RXD; adapter 5V -> HV, board 3V3 -> LV, all GNDs
-together. The board itself stays powered from its USB port.
+Wiring (see "Level shifter" above): USB-TTL adapter (jumper on 5 V) TXD ->
+RX channel HV side (RXI) -> LV side (RXO) -> GPIO10; GPIO11 -> TX channel LV
+side (TXI) -> HV side (TXO) -> adapter RXD; adapter 5V -> HV, board 3V3 -> LV,
+all GNDs together. The board itself stays powered from its USB port.
 
 Without the shifter, for a quick test: adapter jumper on **3.3 V**, adapter TXD
 -> GPIO10, GPIO11 -> adapter RXD, GND -> GND.
