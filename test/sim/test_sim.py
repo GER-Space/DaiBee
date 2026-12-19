@@ -55,6 +55,7 @@ class SimTest(unittest.TestCase):
 
     def harness(self, *ops, on_sync=()):
         """Run the harness; returns (states, checksums). on_sync: callables, one per 'sync' op."""
+        self.published = []
         with tempfile.TemporaryFile("w+") as err:
             states, sums, syncs = [], [], list(on_sync)
             with subprocess.Popen([HARNESS, str(self.master), *ops], stdin=subprocess.PIPE,
@@ -71,6 +72,8 @@ class SimTest(unittest.TestCase):
                         states.append(json.loads(line))
                     elif line.startswith("CHECKSUM "):
                         sums.append(int(line.split()[1], 16))
+                    elif line.startswith("PUBLISHED "):
+                        self.published.append(int(line.split()[1]))
                 rc = proc.wait(timeout=60)
             err.seek(0)
             log = err.read()
@@ -277,6 +280,24 @@ class SimTest(unittest.TestCase):
             with self.sim.lock:
                 self.assertEqual(self.sim.ac.setpoint, expect, sent)
             self.assertEqual(s["setpoint"], int(expect * 100))
+
+    def test_publish_after_command_even_if_unchanged(self):
+        """HA has already stored what it wrote. When the unit does not change (value
+        rounded to what it had, or refused), the backend must still publish once so the
+        Zigbee attributes get the real value back; and not right away (a unit that applies
+        late would flash the old value), but on the second poll."""
+        with self.sim.lock:
+            self.sim.ac.setpoint = 22.5
+        self.harness("poll", "listen", "poll")
+        self.assertEqual(self.published, [], "no change, no command: nothing published")
+
+        self.harness("poll", "listen", "send:setpoint=2234", "poll")  # rounds to 22.5 = unchanged
+        self.assertEqual(self.published, [], "first poll after the command: not yet")
+        self.harness("poll", "listen", "send:setpoint=2234", "poll", "poll", "poll")
+        self.assertEqual(self.published, [2250], "second poll: published once, then quiet again")
+
+        self.harness("poll", "listen", "send:setpoint=2400", "poll")
+        self.assertEqual(self.published, [2400], "a real change is published at once")
 
     def test_swing(self):
         for v in (False, True):

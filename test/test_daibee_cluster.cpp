@@ -2,6 +2,7 @@
 // The attribute values here must match custom_components/daibee/quirk.py.
 
 #include <cstdio>
+#include <vector>
 
 #include "util/RunCounter.h"
 #include "zigbee/ThermostatSetpoints.h"
@@ -264,6 +265,69 @@ static void testZclSetpoints()
     CHECK(!stackAccepts(ZclSetpoints{2400, 2400}, true, 2350));
 }
 
+// The stack stores a written value first and then tells DaiBee (checked in the
+// disassembly of esp-zigbee-lib 2.1.1). This mimics that order: `attribute` is already
+// the written value when setpointFromWrite runs. 0.3.1 compared against the attribute
+// and dropped every setpoint write.
+struct FakeThermostat {
+    ZclSetpoints attribute;
+    ZclSetpoints seen;
+    std::vector<int16_t> commands;
+
+    void publish(const AcState &s) { attribute = seen = toZclSetpoints(s); }
+    void write(bool cooling, int16_t v)
+    {
+        (cooling ? attribute.cooling : attribute.heating) = v; // stack stores first
+        if (auto sp = setpointFromWrite(seen, cooling, v)) commands.push_back(*sp);
+    }
+};
+
+static void testSetpointWrites()
+{
+    AcState s;
+    s.online = s.power = true;
+    s.setpoint = 2400;
+
+    // Cool: the reported case, 24.0 -> 23.5.
+    s.mode = AcMode::Cool;
+    FakeThermostat t;
+    t.publish(s);
+    t.write(true, 2350);
+    CHECK(t.commands.size() == 1 && t.commands[0] == 2350);
+    t.write(true, 2350); // same value again: nothing new to do
+    CHECK(t.commands.size() == 1);
+    t.write(true, 2400); // and back before the aircon answered
+    CHECK(t.commands.size() == 2 && t.commands[1] == 2400);
+
+    // Heat: raising.
+    s.mode = AcMode::Heat;
+    t = {};
+    t.publish(s);
+    t.write(false, 2500);
+    CHECK(t.commands.size() == 1 && t.commands[0] == 2500);
+
+    // Auto: HA writes low (unchanged) and high (changed) together; only high counts.
+    s.mode = AcMode::Auto;
+    t = {};
+    t.publish(s);
+    t.write(false, 2400);
+    t.write(true, 2500);
+    CHECK(t.commands.size() == 1 && t.commands[0] == 2500);
+    // Both moved down (HA keeps low <= high): both count, same result.
+    t = {};
+    t.publish(s);
+    t.write(false, 2300);
+    t.write(true, 2300);
+    CHECK(t.commands.size() == 2 && t.commands[0] == 2300 && t.commands[1] == 2300);
+
+    // Rounded to the aircon's 0.5 steps.
+    s.mode = AcMode::Cool;
+    t = {};
+    t.publish(s);
+    t.write(true, 2334);
+    CHECK(t.commands.size() == 1 && t.commands[0] == 2350);
+}
+
 static void testSensors()
 {
     AcState s;
@@ -302,6 +366,7 @@ int main()
     testRunningConditions();
     testRunCounter();
     testZclSetpoints();
+    testSetpointWrites();
     testSensors();
     std::printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

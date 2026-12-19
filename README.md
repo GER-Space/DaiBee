@@ -464,6 +464,13 @@ current mode does not use is parked at the limit; with both at the same value
 HA could only raise the temperature in cool mode (firmware before 0.3.1:
 `INVALID_VALUE` when lowering it).
 
+The stack also stores a written value before DaiBee hears about the write, and
+it answers SUCCESS whatever DaiBee returns. So DaiBee keeps its own copy of the
+setpoints it last published, and after every command the backend publishes the
+state the aircon really took over (on the second poll), which puts rounded or
+refused values back in HA. Firmware 0.3.1 compared setpoint writes with the
+stored attribute and therefore dropped all of them; fixed in 0.3.2.
+
 Writes: low -> speed 1, medium -> speed 3, high -> speed 5.
 Exact fan speeds (incl. quiet), swing, powerful and econo: DaiBee cluster, see
 "ZHA quirk" above.

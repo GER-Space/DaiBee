@@ -50,6 +50,10 @@ private:
     AcState         published_;
     bool            havePublished_ = false;
     int             failedPolls_   = 0;
+    // Polls until the state is published even if unchanged, after a command. HA has
+    // already stored the value it wrote; when the unit did not take it over (rounded,
+    // refused, already set) only a publish puts the real value back.
+    int             forcePublishIn_ = 0;
 };
 
 } // namespace daibee

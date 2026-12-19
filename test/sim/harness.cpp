@@ -7,6 +7,7 @@
 //     print             print the decoded state as one JSON line
 //     sync              print SYNC and wait for a line on stdin (the test changes the simulator)
 //     checksum:<hex>    print the firmware checksum of the given bytes
+//     listen            from now on print PUBLISHED <setpoint> whenever the backend publishes
 
 #include <cstdio>
 #include <cstdlib>
@@ -116,6 +117,11 @@ int main(int argc, char **argv)
             for (int k = 0; k < n; ++k) ac.poll();
         } else if (op.rfind("send:", 0) == 0) {
             ac.send(parseCommand(op.substr(5)));
+        } else if (op == "listen") {
+            ac.listener_ = [](const AcState &st) {
+                printf("PUBLISHED %d\n", st.setpoint);
+                fflush(stdout);
+            };
         } else if (op == "print") {
             printState(ac);
         } else if (op == "sync") {
