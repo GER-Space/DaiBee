@@ -114,6 +114,22 @@ static void addThermostatAttr(ezb_zcl_cluster_desc_t cluster, uint16_t attr, con
     }
 }
 
+// The ZCL spec marks setpoints, system mode, running state and fan mode as not
+// reportable, so the stack refuses ZHA's configure-reporting request for them and
+// HA never hears about changes made at the aircon. Allow reporting for them.
+static void allowReporting(ezb_zcl_cluster_desc_t cluster, uint16_t attr)
+{
+    ezb_zcl_attr_desc_t desc = ezb_zcl_cluster_get_attr_desc(cluster, attr, EZB_ZCL_STD_MANUF_CODE);
+    if (desc == EZB_INVALID_ZCL_ATTR_DESC) {
+        ESP_LOGW(TAG, "attr 0x%04x missing, reporting not enabled", attr);
+        return;
+    }
+    auto access = static_cast<ezb_zcl_attr_access_t>(ezb_zcl_attr_desc_get_access(desc) | EZB_ZCL_ATTR_ACCESS_REPORTING);
+    if (ezb_zcl_attr_desc_set_access(desc, access) != EZB_ERR_NONE) {
+        ESP_LOGW(TAG, "attr 0x%04x: reporting not enabled", attr);
+    }
+}
+
 ezb_af_ep_desc_t ThermostatEp::createEndpoint()
 {
     ezb_zha_thermostat_config_t cfg = EZB_ZHA_THERMOSTAT_CONFIG();
@@ -161,13 +177,21 @@ ezb_af_ep_desc_t ThermostatEp::createEndpoint()
     addThermostatAttr(thermo, EZB_ZCL_ATTR_THERMOSTAT_OUTDOOR_TEMPERATURE_ID, &outdoor);
     addThermostatAttr(thermo, EZB_ZCL_ATTR_THERMOSTAT_AC_TYPE_ID, &acType);
 
+    for (uint16_t attr : {EZB_ZCL_ATTR_THERMOSTAT_OCCUPIED_COOLING_SETPOINT_ID,
+                          EZB_ZCL_ATTR_THERMOSTAT_OCCUPIED_HEATING_SETPOINT_ID, EZB_ZCL_ATTR_THERMOSTAT_SYSTEM_MODE_ID,
+                          EZB_ZCL_ATTR_THERMOSTAT_THERMOSTAT_RUNNING_STATE_ID,
+                          EZB_ZCL_ATTR_THERMOSTAT_OUTDOOR_TEMPERATURE_ID}) {
+        allowReporting(thermo, attr);
+    }
+
     // Fan Control: low/medium/high/auto.
     ezb_zcl_fan_control_cluster_server_config_t fanCfg = {
         .fan_mode          = EZB_ZCL_FAN_CONTROL_FAN_MODE_AUTO,
         .fan_mode_sequence = EZB_ZCL_FAN_CONTROL_FAN_MODE_SEQUENCE_LOW_MED_HIGH_AUTO,
     };
-    ESP_ERROR_CHECK(ezb_af_endpoint_add_cluster_desc(
-        ep, ezb_zcl_fan_control_create_cluster_desc(&fanCfg, EZB_ZCL_CLUSTER_SERVER)));
+    ezb_zcl_cluster_desc_t fan = ezb_zcl_fan_control_create_cluster_desc(&fanCfg, EZB_ZCL_CLUSTER_SERVER);
+    allowReporting(fan, EZB_ZCL_ATTR_FAN_CONTROL_FAN_MODE_ID);
+    ESP_ERROR_CHECK(ezb_af_endpoint_add_cluster_desc(ep, fan));
 
     addDaiBeeCluster(ep);
     return ep;
@@ -272,6 +296,7 @@ void ThermostatEp::addDaiBeeCluster(ezb_af_ep_desc_t ep)
         {cluster::attr::Swing, EZB_ZCL_ATTR_TYPE_ENUM8, rw, &v.swing},
         {cluster::attr::Powerful, EZB_ZCL_ATTR_TYPE_BOOL, rw, &v.powerful},
         {cluster::attr::Econo, EZB_ZCL_ATTR_TYPE_BOOL, rw, &v.econo},
+        {cluster::attr::AcModeAttr, EZB_ZCL_ATTR_TYPE_ENUM8, rw, &v.mode},
         {cluster::attr::CompressorFrequency, EZB_ZCL_ATTR_TYPE_UINT16, ro, &v.compressorFrequency},
         {cluster::attr::CoilTemperature, EZB_ZCL_ATTR_TYPE_INT16, ro, &v.coilTemperature},
         {cluster::attr::OutdoorTemperature, EZB_ZCL_ATTR_TYPE_INT16, ro, &v.outdoorTemperature},
@@ -348,6 +373,7 @@ void ThermostatEp::publish(const AcState &s)
     setAttr(cluster::kClusterId, cluster::attr::Swing, &v.swing, mc);
     setAttr(cluster::kClusterId, cluster::attr::Powerful, &v.powerful, mc);
     setAttr(cluster::kClusterId, cluster::attr::Econo, &v.econo, mc);
+    setAttr(cluster::kClusterId, cluster::attr::AcModeAttr, &v.mode, mc);
     setAttr(cluster::kClusterId, cluster::attr::CompressorFrequency, &v.compressorFrequency, mc);
     setAttr(cluster::kClusterId, cluster::attr::CoilTemperature, &v.coilTemperature, mc);
     setAttr(cluster::kClusterId, cluster::attr::OutdoorTemperature, &v.outdoorTemperature, mc);
