@@ -14,14 +14,14 @@ Status of this version:
 | Zigbee router, pairing with ZHA, rejoin after reboot | done |
 | Thermostat (0x0201): power/mode, setpoint, room/outdoor temp, running state | done |
 | Fan Control (0x0202): low / medium / high / auto | done |
-| Zigbee OTA client (ZHA local folder), automatic rollback of bad images | done |
+| Zigbee OTA client (ZHA local folder), automatic rollback of bad images | done, update to 0.2.0 via ZHA tested on hardware (rollback not yet triggered) |
 | BOOT button held 5 s: leave network and re-pair | done |
 | Fake aircon backend for development | done |
-| S21 link layer (UART 2400 8E2, framing, checksum escape, ACK/NAK) | done |
-| S21 codec: power/mode/setpoint/fan, swing, powerful, econo, room/outdoor/coil temp, compressor | done, unit tested; not yet tried on a real unit |
-| DaiBee cluster 0xFC00 + ZHA quirk (fan speeds, swing, powerful, econo, sensors) | done, quirk tested against zha 0.0.80, 1.4.1 and 2.5.2; not yet tried in a real HA |
-| Home Assistant integration (HACS): registers the quirk, delivers firmware to ZHA's OTA folder | done, tested with the HA test harness (HA 2026.2); not yet tried in a real HA |
-| Release builds in GitHub Actions (firmware, OTA file, HACS zip) | done |
+| S21 link layer (UART 2400 8E2, framing, checksum escape, ACK/NAK) | done, tested on hardware against `tools/s21sim.py` (USB-TTL adapter, level shifter) |
+| S21 codec: power/mode/setpoint/fan, swing, powerful, econo, room/outdoor/coil temp, compressor | done, unit tested and tested against `tools/s21sim.py`; **not yet tried on a real Daikin unit** |
+| DaiBee cluster 0xFC00 + ZHA quirk (fan speeds, swing, powerful, econo, sensors) | done, tested in Home Assistant with the simulator (both directions, reporting after Reconfigure); quirk tests against zha 0.0.80, 1.4.1 and 2.5.2 |
+| Home Assistant integration (HACS): registers the quirk, delivers firmware to ZHA's OTA folder | done, installed via HACS and used for the 0.2.0 OTA update in Home Assistant; tests with the HA test harness (HA 2026.2) |
+| Release builds in GitHub Actions (firmware, OTA file, HACS zip) | done, first release 0.2.0 |
 
 Built and tested to compile with **ESP-IDF v5.5.6** and **esp-zigbee-lib 2.1.1**.
 
