@@ -12,16 +12,16 @@ Status of this version:
 | Part | State |
 |---|---|
 | Zigbee router, pairing with ZHA, rejoin after reboot | done |
-| Thermostat (0x0201): power/mode, setpoint, room/outdoor temp, running state | done |
+| Thermostat (0x0201): power/mode, setpoint, room/outdoor temp, running state | done; since 0.2.1 changes at the aircon (setpoint, mode, running state, fan mode) are reported to HA right away, tested with Faikout's simulator |
 | Fan Control (0x0202): low / medium / high / auto | done |
-| Zigbee OTA client (ZHA local folder), automatic rollback of bad images | done |
+| Zigbee OTA client (ZHA local folder), automatic rollback of bad images | done, updates to 0.2.0 and 0.2.1 via ZHA tested on two boards (rollback not yet triggered) |
 | BOOT button held 5 s: leave network and re-pair | done |
 | Fake aircon backend for development | done |
-| S21 link layer (UART 2400 8E2, framing, checksum escape, ACK/NAK) | done |
-| S21 codec: power/mode/setpoint/fan, swing, powerful, econo, room/outdoor/coil temp, compressor | done, unit tested; not yet tried on a real unit |
-| DaiBee cluster 0xFC00 + ZHA quirk (fan speeds, swing, powerful, econo, sensors) | done, quirk tested against zha 0.0.80, 1.4.1 and 2.5.2; not yet tried in a real HA |
-| Home Assistant integration (HACS): registers the quirk, delivers firmware to ZHA's OTA folder | done, tested with the HA test harness (HA 2026.2); not yet tried in a real HA |
-| Release builds in GitHub Actions (firmware, OTA file, HACS zip) | done |
+| S21 link layer (UART 2400 8E2, framing, checksum escape, ACK/NAK) | done, tested on hardware against `tools/s21sim.py` and Faikout's simulator (USB-TTL adapter, level shifter) |
+| S21 codec: power/mode/setpoint/fan, swing, powerful, econo, room/outdoor/coil temp, compressor | done, unit tested; tested against `tools/s21sim.py` and Faikout's simulator (all polled queries answered and decoded; `RG` is unknown there and dropped after 3 NAKs as designed); **not yet tried on a real Daikin unit** |
+| DaiBee cluster 0xFC00 + ZHA quirk (fan speeds, swing, powerful, econo, sensors) | done, tested in Home Assistant with the simulator (both directions, reporting after Reconfigure); quirk tests against zha 0.0.80, 1.4.1 and 2.5.2 |
+| Home Assistant integration (HACS): registers the quirk, delivers firmware to ZHA's OTA folder | done, installed via HACS and used for the 0.2.0 OTA update in Home Assistant; tests with the HA test harness (HA 2026.2) |
+| Release builds in GitHub Actions (firmware, OTA file, HACS zip) | done, releases 0.2.0 and 0.2.1 |
 
 Built and tested to compile with **ESP-IDF v5.5.6** and **esp-zigbee-lib 2.1.1**.
 
@@ -85,6 +85,27 @@ idf.py -p /dev/ttyUSB0 erase-flash flash monitor
 
 `erase-flash` is only needed the first time (clears old Zigbee network data).
 Exit the monitor with `Ctrl+]`.
+
+### Settings for own builds
+
+`sdkconfig.defaults` holds the settings release builds use. An existing
+`sdkconfig` is not updated when the defaults change: after pulling a new version
+either delete `sdkconfig` (and run `idf.py set-target esp32h2` again) or set the
+new options in `idf.py menuconfig` yourself.
+
+| Setting | Where in `idf.py menuconfig` | Release builds |
+|---|---|---|
+| Aircon backend | DaiBee -> Aircon backend: **Daikin S21 over UART** or fake aircon | S21 |
+| S21 UART, RX/TX GPIO, inversion, poll interval | DaiBee -> S21 UART | UART1, GPIO10/11, no inversion, 3 s |
+| OTA file version (own OTA files must count up) | DaiBee -> Zigbee -> OTA file version | set from the release version |
+| Factory reset button GPIO and hold time | DaiBee -> Factory reset button | GPIO9 (BOOT), 5 s |
+| Log level (raw S21 frames at Debug) | Component config -> Log -> Log Level -> Default log verbosity | Info |
+| CPU load for the diagnostics (firmware 0.3.0+) | Component config -> FreeRTOS -> Kernel -> **Enable FreeRTOS to collect run time stats** | on |
+
+Without the run time stats the firmware works normally, only the CPU load
+sensor in Home Assistant stays unknown. The release build adds the S21 backend
+on top of `sdkconfig.defaults` (`sdkconfig.release`, written by
+`tools/ci_build.sh`).
 
 ## Pair with ZHA
 
@@ -237,10 +258,44 @@ as a workflow artifact (version 0.0.0) to check that everything compiles.
 
 ## Switching to the real aircon
 
+Release builds already use the S21 backend. For own builds:
 `idf.py menuconfig` -> DaiBee -> Aircon backend -> **Daikin S21 over UART**.
 
 Defaults: UART1, RX = GPIO10 (from S21 pin 2), TX = GPIO11 (to S21 pin 3),
-no inversion (the BerryBase BSS138 shifter does not invert).
+no inversion (the level shifter does not invert).
+
+### Level shifter
+
+The BerryBase LLC-35 has two kinds of channels:
+
+- **TX channel** (TXI on the LV side, TXO on the HV side): a MOSFET, so it can
+  raise 3.3 V to 5 V. **The ESP32's TX (GPIO11) must use a TX channel.**
+- **RX channel** (RXI on the HV side, RXO on the LV side): only a resistor
+  divider, 5 V -> 3.3 V. Fine for signals going *to* the ESP32, useless in the
+  other direction.
+
+Tested wiring: data to the ESP32 through the **RX channel**, data from the
+ESP32 through a **TX channel**. Power: HV = 5 V, LV = 3V3 from the board, GND
+on both sides.
+
+### Wiring at the aircon
+
+| S21 pin | Connection |
+|---|---|
+| 1 | not connected |
+| 2 (aircon TX) | -> RX channel, HV side (RXI) -> LV side (RXO) -> GPIO10 |
+| 3 (aircon RX) | <- TX channel, HV side (TXO) <- LV side (TXI) <- GPIO11 |
+| 4 (12-14 V) | -> buck converter IN; buck 5 V OUT -> board 5V0 and shifter HV |
+| 5 (GND) | -> buck GND, board GND, shifter GND (both sides) |
+
+Board 3V3 -> shifter LV. Never connect USB while the board runs from the buck
+converter. Check the S21 pinout of your unit before connecting.
+
+If DaiBee receives nothing from the unit (log: only timeouts, no `RX` frames),
+move S21 pin 2 from the RX channel to the second TX channel (TXO -> TXI ->
+GPIO10). The TX channels have pull-up resistors on both sides, so they also
+work if the unit's output only pulls the line low (open drain); the RX
+channel's divider does not.
 
 Test against a simulator first (USB-TTL adapter on 5 V), see below.
 
@@ -255,9 +310,13 @@ idf.py menuconfig   # Component config -> Log -> Log Level -> Default log verbos
 `tools/s21sim.py` pretends to be a Daikin indoor unit. It runs on Windows
 directly (no WSL needed) or on Linux, and needs Python 3.8+ and pyserial.
 
-Wiring: USB-TTL adapter (jumper on 5 V) TXD -> shifter HV1 -> LV1 -> GPIO10,
-GPIO11 -> LV2 -> HV2 -> adapter RXD, adapter 5V -> HV, board 3V3 -> LV, all
-GNDs together. The board itself stays powered from its USB port.
+Wiring (see "Level shifter" above): USB-TTL adapter (jumper on 5 V) TXD ->
+RX channel HV side (RXI) -> LV side (RXO) -> GPIO10; GPIO11 -> TX channel LV
+side (TXI) -> HV side (TXO) -> adapter RXD; adapter 5V -> HV, board 3V3 -> LV,
+all GNDs together. The board itself stays powered from its USB port.
+
+Without the shifter, for a quick test: adapter jumper on **3.3 V**, adapter TXD
+-> GPIO10, GPIO11 -> adapter RXD, GND -> GND.
 
 ```bash
 pip install pyserial
@@ -284,6 +343,29 @@ Options: `-v` (verbose), `--no-drift`, `--disable RH,Ra`, `--room 24`,
 Reply formats follow the Faikout wiki. The simulator checks wiring and firmware
 logic; whether a real unit behaves the same is only proven on the unit itself
 (or against the Faikout simulator).
+
+## Faikout simulator (cross-check)
+
+Faikout's own S21 simulator (`Tools/Simulators/faikin-s21` in
+[ESP32-Faikout](https://codeberg.org/RevK/ESP32-Faikout)) comes from people who
+tested against real Daikin units, so it checks DaiBee's reading of the protocol
+rather than only the wiring. It is a Linux program; on Windows run it in WSL
+with the USB-TTL adapter passed through by `usbipd` (the board stays on
+Windows).
+
+```bash
+# WSL, once per start: CH340 driver (or put "ch341" in /etc/modules-load.d/ch341.conf)
+sudo modprobe ch341
+# build
+cd ESP32-Faikout/Tools/Simulators && make faikin-s21 s21-control
+# faikin-s21 does not set the port speed on Linux: set it before every start
+stty -F /dev/ttyUSB0 2400 cs8 parenb -parodd cstopb raw -echo -ixon -ixoff
+./faikin-s21 -p /dev/ttyUSB0 -v -V power on mode 3 temp 22.5 fan 3
+```
+
+`mode` is put into the reply as given, i.e. the S21 code: 1 auto, 2 dry,
+3 cool, 4 heat, 6 fan only (the numbers in its `--help` are a different
+enumeration). `fan` 0 = auto, 1-5 = speed, 6 = quiet. It does not know `RG`.
 
 ## S21 protocol
 
