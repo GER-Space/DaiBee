@@ -286,6 +286,9 @@ void ThermostatEp::addDaiBeeCluster(ezb_af_ep_desc_t ep)
     const uint16_t mc = CONFIG_DAIBEE_MANUF_CODE;
 
     cluster::Values v = cluster::toValues(last_);
+    const uint32_t  zero32      = 0;
+    const uint8_t   cpuUnknown  = cluster::kCpuLoadUnknown;
+    const uint8_t   resetReason = static_cast<uint8_t>(cluster::ResetReason::Unknown);
     struct {
         uint16_t    id;
         uint8_t     type;
@@ -301,6 +304,13 @@ void ThermostatEp::addDaiBeeCluster(ezb_af_ep_desc_t ep)
         {cluster::attr::CoilTemperature, EZB_ZCL_ATTR_TYPE_INT16, ro, &v.coilTemperature},
         {cluster::attr::OutdoorTemperature, EZB_ZCL_ATTR_TYPE_INT16, ro, &v.outdoorTemperature},
         {cluster::attr::AirconConnected, EZB_ZCL_ATTR_TYPE_BOOL, ro, &v.airconConnected},
+        {cluster::attr::FreeHeap, EZB_ZCL_ATTR_TYPE_UINT32, ro, &zero32},
+        {cluster::attr::MinFreeHeap, EZB_ZCL_ATTR_TYPE_UINT32, ro, &zero32},
+        {cluster::attr::CpuLoad, EZB_ZCL_ATTR_TYPE_UINT8, ro, &cpuUnknown},
+        {cluster::attr::Uptime, EZB_ZCL_ATTR_TYPE_UINT32, ro, &zero32},
+        {cluster::attr::ResetReasonAttr, EZB_ZCL_ATTR_TYPE_ENUM8, ro, &resetReason},
+        {cluster::attr::RunHours, EZB_ZCL_ATTR_TYPE_UINT32, rw, &zero32},
+        {cluster::attr::CompressorHours, EZB_ZCL_ATTR_TYPE_UINT32, rw, &zero32},
     };
     for (const auto &a : attrs) {
         ESP_ERROR_CHECK(ezb_zcl_custom_cluster_desc_add_manuf_attr(desc, a.id, a.type, a.access, mc, a.value));
@@ -308,10 +318,45 @@ void ThermostatEp::addDaiBeeCluster(ezb_af_ep_desc_t ep)
     ESP_ERROR_CHECK(ezb_af_endpoint_add_cluster_desc(ep, desc));
 }
 
+void ThermostatEp::publishDiagnostics(const cluster::Diagnostics &d)
+{
+    publishing_        = true;
+    const uint16_t mc  = CONFIG_DAIBEE_MANUF_CODE;
+    uint32_t freeHeap  = d.freeHeap;
+    uint32_t minHeap   = d.minFreeHeap;
+    uint8_t  cpu       = d.cpuLoad;
+    uint32_t uptime    = d.uptimeS;
+    uint8_t  reason    = d.resetReason;
+    setAttr(cluster::kClusterId, cluster::attr::FreeHeap, &freeHeap, mc);
+    setAttr(cluster::kClusterId, cluster::attr::MinFreeHeap, &minHeap, mc);
+    setAttr(cluster::kClusterId, cluster::attr::CpuLoad, &cpu, mc);
+    setAttr(cluster::kClusterId, cluster::attr::Uptime, &uptime, mc);
+    setAttr(cluster::kClusterId, cluster::attr::ResetReasonAttr, &reason, mc);
+    publishing_ = false;
+}
+
+void ThermostatEp::publishRunHours(uint32_t unitHours, uint32_t compressorHours)
+{
+    publishing_       = true;
+    const uint16_t mc = CONFIG_DAIBEE_MANUF_CODE;
+    setAttr(cluster::kClusterId, cluster::attr::RunHours, &unitHours, mc);
+    setAttr(cluster::kClusterId, cluster::attr::CompressorHours, &compressorHours, mc);
+    publishing_ = false;
+}
+
 ezb_zcl_status_t ThermostatEp::onDaiBeeWrite(uint16_t attr, const void *value, const char *path)
 {
     if (publishing_) {
         return EZB_ZCL_STATUS_SUCCESS; // our own update, not a request
+    }
+    if (auto w = cluster::runHoursWrite(attr, value)) {
+        // Setting a counter twice (both callbacks) does no harm, so no dedupe here.
+        ESP_LOGI(TAG, "DaiBee write 0x%04x = %lu (via %s) -> run hours", attr,
+                 static_cast<unsigned long>(w->hours), path);
+        if (runHoursSink_) {
+            runHoursSink_(*w);
+        }
+        return EZB_ZCL_STATUS_SUCCESS;
     }
     AcCommand cmd;
     switch (cluster::fromWrite(attr, value, cmd)) {

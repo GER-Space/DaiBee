@@ -20,6 +20,7 @@ idf_component_register(
         "zigbee/OtaClient.cpp"
         "zigbee/OtaFileParser.c"
         "util/ResetButton.cpp"
+        "util/Diagnostics.cpp" "util/RunHours.cpp"
     INCLUDE_DIRS "."
     PRIV_REQUIRES ${daibee_priv_requires}
 )

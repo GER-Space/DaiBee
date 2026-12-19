@@ -3,6 +3,7 @@
 
 #include <cstdio>
 
+#include "util/RunCounter.h"
 #include "zigbee/DaiBeeCluster.h"
 
 using namespace daibee;
@@ -124,6 +125,101 @@ static void testMode()
     CHECK(bad.empty());
 }
 
+static void testDiagnostics()
+{
+    CHECK(attr::FreeHeap == 0x0020 && attr::MinFreeHeap == 0x0021 && attr::CpuLoad == 0x0022);
+    CHECK(attr::Uptime == 0x0023 && attr::ResetReasonAttr == 0x0024);
+    CHECK(kCpuLoadUnknown == 0xFF);
+    CHECK(static_cast<uint8_t>(ResetReason::Software) == 3 && static_cast<uint8_t>(ResetReason::Watchdog) == 5);
+
+    CHECK(cpuLoadPercent(0, 0) == kCpuLoadUnknown);          // no time passed
+    CHECK(cpuLoadPercent(1000, 1000) == 0);                  // all idle
+    CHECK(cpuLoadPercent(2000, 1000) == 0);                  // idle > total (rounding between counters)
+    CHECK(cpuLoadPercent(0, 1000) == 100);                   // never idle
+    CHECK(cpuLoadPercent(950, 1000) == 5);
+    CHECK(cpuLoadPercent(955, 1000) == 5);                   // 4.5 % rounds to 5
+    CHECK(cpuLoadPercent(956, 1000) == 4);
+    CHECK(cpuLoadPercent(59'000'000, 60'000'000) == 2);      // 1.67 %
+    CHECK(cpuLoadPercent(1, 60'000'000) == 100);
+}
+
+static void testRunHoursWrite()
+{
+    CHECK(attr::RunHours == 0x0030 && attr::CompressorHours == 0x0031);
+
+    uint32_t zero = 0, big = 1234567;
+    auto w = runHoursWrite(attr::RunHours, &zero);
+    CHECK(w && w->counter == RunCounterId::Unit && w->hours == 0);
+    w = runHoursWrite(attr::CompressorHours, &big);
+    CHECK(w && w->counter == RunCounterId::Compressor && w->hours == 1234567);
+    unsigned char unaligned[5] = {0, 0x10, 0x27, 0, 0}; // 10000 at offset 1
+    w = runHoursWrite(attr::RunHours, unaligned + 1);
+    CHECK(w && w->hours == 10000);
+    CHECK(!runHoursWrite(attr::FanSpeed, &zero));
+    CHECK(!runHoursWrite(attr::Uptime, &zero));
+    CHECK(!runHoursWrite(attr::RunHours, nullptr));
+
+    // Not an aircon command: the check-value path must accept it.
+    AcCommand cmd;
+    CHECK(fromWrite(attr::RunHours, &zero, cmd) == WriteResult::Ignored && cmd.empty());
+    CHECK(fromWrite(attr::CompressorHours, &big, cmd) == WriteResult::Ignored && cmd.empty());
+}
+
+static void testRunningConditions()
+{
+    AcState s;
+    CHECK(!unitRunning(s) && !compressorRunning(s));
+    s.online = true;
+    CHECK(!unitRunning(s));
+    s.power = true;
+    CHECK(unitRunning(s) && !compressorRunning(s));
+    s.compressorOn = true;
+    CHECK(compressorRunning(s));
+    s.online = false; // link lost: nothing counts
+    CHECK(!unitRunning(s) && !compressorRunning(s));
+}
+
+static void testRunCounter()
+{
+    constexpr uint64_t H = 3600ULL * 1000;
+    RunCounter c;
+    c.restore(7200);
+    CHECK(c.hours() == 2 && c.seconds() == 7200);
+
+    c.advance(1000);              // first call only sets the time base
+    CHECK(c.seconds() == 7200);
+    c.set(true, 1000);
+    c.advance(1000 + H / 2);
+    CHECK(c.seconds() == 7200 + 1800);
+    c.set(false, 1000 + H);       // counted up to the switch-off
+    CHECK(c.seconds() == 7200 + 3600 && c.hours() == 3);
+    c.advance(1000 + 5 * H);      // off: no counting
+    CHECK(c.hours() == 3);
+    c.set(true, 1000 + 5 * H);
+    c.advance(1000 + 5 * H + 500);
+    c.advance(1000 + 5 * H + 1000); // sub-second steps add up
+    CHECK(c.seconds() == 7200 + 3600 + 1);
+    c.advance(1000 + 4 * H);      // time going backwards is ignored
+    CHECK(c.seconds() == 7200 + 3600 + 1);
+    c.advance(1000 + 5 * H + 2000);
+    CHECK(c.seconds() == 7200 + 3600 + 2);
+
+    c.setHours(0, 1000 + 6 * H);  // reset after cleaning, still running
+    CHECK(c.seconds() == 0 && c.running());
+    c.advance(1000 + 7 * H);
+    CHECK(c.hours() == 1);
+
+    c.setHours(UINT32_MAX, 1000 + 7 * H); // clamps instead of overflowing
+    CHECK(c.seconds() == UINT32_MAX);
+    c.advance(1000 + 9 * H);
+    CHECK(c.seconds() == UINT32_MAX);
+
+    RunCounter fresh;             // set() before any advance()
+    fresh.set(true, 5000);
+    fresh.advance(6000);
+    CHECK(fresh.seconds() == 1);
+}
+
 static void testSensors()
 {
     AcState s;
@@ -157,6 +253,10 @@ int main()
     testSwing();
     testBooleans();
     testMode();
+    testDiagnostics();
+    testRunHoursWrite();
+    testRunningConditions();
+    testRunCounter();
     testSensors();
     std::printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

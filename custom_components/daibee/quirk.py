@@ -22,7 +22,7 @@ import zigpy.types as t
 from zigpy.zcl.foundation import ZCLAttributeDef
 
 try:  # zha-quirks with the builder (Home Assistant 2026.x and newer)
-    from zha.application import EntityType
+    from zha.application import EntityPlatform, EntityType
     from zha.application.platforms.sensor.device_class import (
         SensorDeviceClass,
         SensorStateClass,
@@ -32,6 +32,7 @@ try:  # zha-quirks with the builder (Home Assistant 2026.x and newer)
 except ImportError:  # older Home Assistant: quirks v2 still lives in zigpy
     from zigpy.quirks import CustomCluster
     from zigpy.quirks.v2 import EntityType, QuirkBuilder, ReportingConfig
+    from zigpy.quirks.v2.homeassistant import EntityPlatform
     from zigpy.quirks.v2.homeassistant.binary_sensor import BinarySensorDeviceClass
     from zigpy.quirks.v2.homeassistant.sensor import SensorDeviceClass, SensorStateClass
 
@@ -46,6 +47,7 @@ DAIBEE_MANUFACTURER_CODE = 0x131B
 DAIBEE_CLUSTER_ID = 0xFC00
 
 TEMPERATURE_UNKNOWN = -32768  # 0x8000
+CPU_LOAD_UNKNOWN = 0xFF
 
 
 class FanSpeed(t.enum8):
@@ -67,6 +69,19 @@ class Swing(t.enum8):
     Vertical = 1
     Horizontal = 2
     Both = 3
+
+
+class ResetReason(t.enum8):
+    """Why the DaiBee board last started."""
+
+    Unknown = 0
+    Power_on = 1
+    External = 2  # reset pin / RESET button
+    Software = 3  # OTA update, factory reset
+    Crash = 4
+    Watchdog = 5
+    Brownout = 6
+    Other = 7
 
 
 def _attr(attr_id: int, attr_type: type) -> ZCLAttributeDef:
@@ -108,6 +123,13 @@ class DaiBeeCluster(CustomCluster):
         coil_temperature = _attr(0x0011, t.int16s)
         outdoor_temperature = _attr(0x0012, t.int16s)
         aircon_connected = _attr(0x0013, t.Bool)
+        free_heap = _attr(0x0020, t.uint32_t)
+        min_free_heap = _attr(0x0021, t.uint32_t)
+        cpu_load = _attr(0x0022, t.uint8_t)
+        uptime = _attr(0x0023, t.uint32_t)
+        reset_reason = _attr(0x0024, ResetReason)
+        run_hours = _attr(0x0030, t.uint32_t)
+        compressor_hours = _attr(0x0031, t.uint32_t)
 
 
 def _temperature(value: int) -> float | None:
@@ -117,10 +139,23 @@ def _temperature(value: int) -> float | None:
     return value / 100
 
 
+def _cpu_load(value: int) -> int | None:
+    """Percent; the firmware sends 0xFF when it cannot measure the load."""
+    if value is None or value == CPU_LOAD_UNKNOWN:
+        return None
+    return value
+
+
 # Changes are reported at once; the max interval refreshes HA every 5 minutes.
 _CONTROL = ReportingConfig(min_interval=0, max_interval=300, reportable_change=1)
 _SENSOR = ReportingConfig(min_interval=10, max_interval=300, reportable_change=1)
 _TEMPERATURE = ReportingConfig(min_interval=10, max_interval=300, reportable_change=10)
+# Board health: sampled once a minute on the device, reported at most once a minute.
+_HEAP = ReportingConfig(min_interval=60, max_interval=3600, reportable_change=1024)
+_CPU = ReportingConfig(min_interval=60, max_interval=3600, reportable_change=2)
+_UPTIME = ReportingConfig(min_interval=60, max_interval=3600, reportable_change=3600)
+_HOURS = ReportingConfig(min_interval=60, max_interval=3600, reportable_change=1)
+_RESET = ReportingConfig(min_interval=0, max_interval=3600, reportable_change=1)
 
 _A = DaiBeeCluster.AttributeDefs
 
@@ -212,6 +247,100 @@ _A = DaiBeeCluster.AttributeDefs
         reporting_config=_CONTROL,
         translation_key="daibee_aircon_connected",
         fallback_name="Aircon connected",
+    )
+    # Running hours, kept on the board across restarts. For a filter cleaning reminder:
+    # automate on "Running hours" and press "Reset running hours" after cleaning.
+    .sensor(
+        _A.run_hours.name,
+        DAIBEE_CLUSTER_ID,
+        entity_type=EntityType.STANDARD,
+        device_class=SensorDeviceClass.DURATION,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        unit="h",
+        reporting_config=_HOURS,
+        translation_key="daibee_run_hours",
+        fallback_name="Running hours",
+    )
+    .sensor(
+        _A.compressor_hours.name,
+        DAIBEE_CLUSTER_ID,
+        entity_type=EntityType.DIAGNOSTIC,
+        device_class=SensorDeviceClass.DURATION,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        unit="h",
+        reporting_config=_HOURS,
+        translation_key="daibee_compressor_hours",
+        fallback_name="Compressor hours",
+    )
+    .write_attr_button(
+        _A.run_hours.name,
+        0,
+        DAIBEE_CLUSTER_ID,
+        unique_id_suffix="reset_run_hours",
+        translation_key="daibee_reset_run_hours",
+        fallback_name="Reset running hours",
+    )
+    .write_attr_button(
+        _A.compressor_hours.name,
+        0,
+        DAIBEE_CLUSTER_ID,
+        unique_id_suffix="reset_compressor_hours",
+        translation_key="daibee_reset_compressor_hours",
+        fallback_name="Reset compressor hours",
+    )
+    .sensor(
+        _A.free_heap.name,
+        DAIBEE_CLUSTER_ID,
+        entity_type=EntityType.DIAGNOSTIC,
+        device_class=SensorDeviceClass.DATA_SIZE,
+        state_class=SensorStateClass.MEASUREMENT,
+        unit="B",
+        reporting_config=_HEAP,
+        translation_key="daibee_free_heap",
+        fallback_name="Free memory",
+    )
+    .sensor(
+        _A.min_free_heap.name,
+        DAIBEE_CLUSTER_ID,
+        entity_type=EntityType.DIAGNOSTIC,
+        device_class=SensorDeviceClass.DATA_SIZE,
+        state_class=SensorStateClass.MEASUREMENT,
+        unit="B",
+        reporting_config=_HEAP,
+        translation_key="daibee_min_free_heap",
+        fallback_name="Lowest free memory",
+    )
+    .sensor(
+        _A.cpu_load.name,
+        DAIBEE_CLUSTER_ID,
+        entity_type=EntityType.DIAGNOSTIC,
+        state_class=SensorStateClass.MEASUREMENT,
+        unit="%",
+        attribute_converter=_cpu_load,
+        reporting_config=_CPU,
+        translation_key="daibee_cpu_load",
+        fallback_name="CPU load",
+    )
+    .sensor(
+        _A.uptime.name,
+        DAIBEE_CLUSTER_ID,
+        entity_type=EntityType.DIAGNOSTIC,
+        device_class=SensorDeviceClass.DURATION,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        unit="s",
+        reporting_config=_UPTIME,
+        translation_key="daibee_uptime",
+        fallback_name="Uptime",
+    )
+    .enum(
+        _A.reset_reason.name,
+        ResetReason,
+        DAIBEE_CLUSTER_ID,
+        entity_platform=EntityPlatform.SENSOR,
+        entity_type=EntityType.DIAGNOSTIC,
+        reporting_config=_RESET,
+        translation_key="daibee_reset_reason",
+        fallback_name="Last restart reason",
     )
     .add_to_registry()
 )

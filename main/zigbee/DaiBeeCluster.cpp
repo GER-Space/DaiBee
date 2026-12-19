@@ -1,5 +1,7 @@
 #include "zigbee/DaiBeeCluster.h"
 
+#include <cstring>
+
 namespace daibee::cluster {
 
 static uint8_t toFanSpeed(AcFan f)
@@ -64,6 +66,34 @@ Values toValues(const AcState &s)
     v.outdoorTemperature  = s.outdoorTemp.value_or(kTempUnknown);
     v.airconConnected     = s.online ? 1 : 0;
     return v;
+}
+
+uint8_t cpuLoadPercent(uint64_t idleDelta, uint64_t totalDelta)
+{
+    if (totalDelta == 0) {
+        return kCpuLoadUnknown;
+    }
+    if (idleDelta >= totalDelta) {
+        return 0;
+    }
+    // Round to nearest: busy share = (total - idle) / total.
+    return static_cast<uint8_t>(((totalDelta - idleDelta) * 100 + totalDelta / 2) / totalDelta);
+}
+
+std::optional<RunHoursWrite> runHoursWrite(uint16_t attrId, const void *value)
+{
+    if (!value) {
+        return std::nullopt;
+    }
+    RunCounterId id;
+    switch (attrId) {
+    case attr::RunHours:        id = RunCounterId::Unit; break;
+    case attr::CompressorHours: id = RunCounterId::Compressor; break;
+    default:                    return std::nullopt;
+    }
+    uint32_t hours;
+    std::memcpy(&hours, value, sizeof(hours)); // ZCL buffer, maybe unaligned
+    return RunHoursWrite{id, hours};
 }
 
 WriteResult fromWrite(uint16_t attrId, const void *value, AcCommand &cmd)
