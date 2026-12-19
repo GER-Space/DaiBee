@@ -212,6 +212,7 @@ void ZbDevice::taskMain(void *)
     OtaClient::configure(ThermostatEp::kEndpoint);
 
     ezb_zcl_core_action_handler_register(&ZbDevice::onZclAction);
+    ezb_zcl_raw_command_handler_register(&OtaClient::onRawFrame);
 
     ESP_ERROR_CHECK(esp_zigbee_start(false));
     if (s_onStackReady) {
