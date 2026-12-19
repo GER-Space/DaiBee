@@ -26,6 +26,7 @@ static void testIds()
 {
     CHECK(kClusterId == 0xFC00);
     CHECK(attr::FanSpeed == 0x0000 && attr::Swing == 0x0001 && attr::Powerful == 0x0002 && attr::Econo == 0x0003);
+    CHECK(attr::AcModeAttr == 0x0004);
     CHECK(attr::CompressorFrequency == 0x0010 && attr::CoilTemperature == 0x0011);
     CHECK(attr::OutdoorTemperature == 0x0012 && attr::AirconConnected == 0x0013);
 }
@@ -93,6 +94,36 @@ static void testBooleans()
     CHECK(write(attr::Econo, 2, bad) == WriteResult::Invalid && !bad.econo);
 }
 
+static void testMode()
+{
+    AcState off;
+    off.power = false;
+    off.mode  = AcMode::Cool;
+    CHECK(toValues(off).mode == 0);
+
+    const AcMode  modes[]  = {AcMode::Auto, AcMode::Cool, AcMode::Heat, AcMode::Dry, AcMode::Fan};
+    const uint8_t values[] = {1, 2, 3, 4, 5};
+    for (int i = 0; i < 5; ++i) {
+        AcState s;
+        s.power = true;
+        s.mode  = modes[i];
+        CHECK(toValues(s).mode == values[i]);
+
+        AcCommand cmd;
+        CHECK(write(attr::AcModeAttr, values[i], cmd) == WriteResult::Command);
+        CHECK(cmd.power && *cmd.power);
+        CHECK(cmd.mode && *cmd.mode == modes[i]);
+        CHECK(!cmd.fan && !cmd.setpoint);
+    }
+    AcCommand cmd;
+    CHECK(write(attr::AcModeAttr, 0, cmd) == WriteResult::Command);
+    CHECK(cmd.power && !*cmd.power);
+    CHECK(!cmd.mode);
+    AcCommand bad;
+    CHECK(write(attr::AcModeAttr, 6, bad) == WriteResult::Invalid);
+    CHECK(bad.empty());
+}
+
 static void testSensors()
 {
     AcState s;
@@ -125,6 +156,7 @@ int main()
     testFanSpeed();
     testSwing();
     testBooleans();
+    testMode();
     testSensors();
     std::printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

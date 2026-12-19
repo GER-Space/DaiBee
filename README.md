@@ -146,6 +146,7 @@ Entities on the DaiBee device page:
 
 | Entity | Type | Values |
 |---|---|---|
+| Mode | select | Off, Auto, Cool, Heat, Dry, Fan only (ZHA's climate entity offers only off, auto, cool and heat) |
 | Fan speed | select | Auto, Quiet, Speed 1 .. Speed 5 |
 | Swing | select | Off, Vertical, Horizontal, Both |
 | Powerful | switch | |
@@ -156,7 +157,12 @@ Entities on the DaiBee device page:
 | Aircon connected | binary sensor (diagnostic) | S21 link answers |
 
 ZHA sets up reporting for these attributes when the device is paired with the
-quirk active. Changes are reported at once; after pairing it can take up to
+quirk active.
+
+Since firmware 0.2.1 the thermostat's setpoints, system mode and running state
+and the fan mode are reported too (the ZCL spec marks them as not reportable,
+so before that HA only saw changes made from HA). After updating a device from
+0.2.0, click **Reconfigure** on its ZHA device page once. Changes are reported at once; after pairing it can take up to
 5 minutes until every value has been reported for the first time.
 
 The quirk works with both quirk layouts (`zhaquirks.builder` in current Home
@@ -173,6 +179,7 @@ Manufacturer-specific, manufacturer code `0x131B`, endpoint 1. Defined in
 | 0x0001 | swing | enum8 | R/W, report | 0 off, 1 vertical, 2 horizontal, 3 both |
 | 0x0002 | powerful | bool | R/W, report | |
 | 0x0003 | econo | bool | R/W, report | |
+| 0x0004 | ac_mode | enum8 | R/W, report | 0 off, 1 auto, 2 cool, 3 heat, 4 dry, 5 fan only |
 | 0x0010 | compressor_frequency | uint16 | R, report | Hz |
 | 0x0011 | coil_temperature | int16 | R, report | 0.01 °C, 0x8000 unknown |
 | 0x0012 | outdoor_temperature | int16 | R, report | 0.01 °C, 0x8000 unknown |

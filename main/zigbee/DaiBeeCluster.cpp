@@ -36,6 +36,21 @@ static uint8_t toSwing(bool v, bool h)
     return static_cast<uint8_t>(s);
 }
 
+static uint8_t toMode(const AcState &s)
+{
+    if (!s.power) {
+        return static_cast<uint8_t>(Mode::Off);
+    }
+    switch (s.mode) {
+    case AcMode::Auto: return static_cast<uint8_t>(Mode::Auto);
+    case AcMode::Cool: return static_cast<uint8_t>(Mode::Cool);
+    case AcMode::Heat: return static_cast<uint8_t>(Mode::Heat);
+    case AcMode::Dry:  return static_cast<uint8_t>(Mode::Dry);
+    case AcMode::Fan:  return static_cast<uint8_t>(Mode::FanOnly);
+    }
+    return static_cast<uint8_t>(Mode::Off);
+}
+
 Values toValues(const AcState &s)
 {
     Values v{};
@@ -43,6 +58,7 @@ Values toValues(const AcState &s)
     v.swing               = toSwing(s.swingV, s.swingH);
     v.powerful            = s.powerful ? 1 : 0;
     v.econo               = s.econo ? 1 : 0;
+    v.mode                = toMode(s);
     v.compressorFrequency = s.compressorHz;
     v.coilTemperature     = s.coilTemp.value_or(kTempUnknown);
     v.outdoorTemperature  = s.outdoorTemp.value_or(kTempUnknown);
@@ -77,6 +93,16 @@ WriteResult fromWrite(uint16_t attrId, const void *value, AcCommand &cmd)
         if (v > 1) return WriteResult::Invalid;
         cmd.econo = v == 1;
         return WriteResult::Command;
+    case attr::AcModeAttr:
+        switch (static_cast<Mode>(v)) {
+        case Mode::Off:     cmd.power = false; return WriteResult::Command;
+        case Mode::Auto:    cmd.power = true; cmd.mode = AcMode::Auto; return WriteResult::Command;
+        case Mode::Cool:    cmd.power = true; cmd.mode = AcMode::Cool; return WriteResult::Command;
+        case Mode::Heat:    cmd.power = true; cmd.mode = AcMode::Heat; return WriteResult::Command;
+        case Mode::Dry:     cmd.power = true; cmd.mode = AcMode::Dry; return WriteResult::Command;
+        case Mode::FanOnly: cmd.power = true; cmd.mode = AcMode::Fan; return WriteResult::Command;
+        }
+        return WriteResult::Invalid;
     default:
         return WriteResult::Ignored;
     }
