@@ -19,11 +19,6 @@ public:
 
     static void onProgress(ezb_zcl_ota_upgrade_client_progress_message_t &msg);
     static void onQueryNextImageRsp(ezb_zcl_ota_upgrade_query_next_image_rsp_message_t &msg);
-
-    // Every received ZCL frame passes here first. Answers the server's ImageNotify
-    // (sent when "Install" is clicked in ZHA) with a QueryNextImageRequest.
-    // Never consumes the frame.
-    static bool onRawFrame(const ezb_zcl_raw_frame_t *frame);
 };
 
 } // namespace daibee

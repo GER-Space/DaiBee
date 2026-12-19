@@ -3,7 +3,6 @@
 #include "esp_check.h"
 #include "esp_log.h"
 #include "esp_ota_ops.h"
-#include "esp_random.h"
 #include "esp_timer.h"
 #include "sdkconfig.h"
 
@@ -58,49 +57,6 @@ static void queryInZigbeeTask(void *)
     req.payload.file_version           = CONFIG_DAIBEE_OTA_FILE_VERSION;
     ESP_LOGI(TAG, "query next image (current 0x%08x)", (unsigned)CONFIG_DAIBEE_OTA_FILE_VERSION);
     ezb_zcl_ota_upgrade_query_next_image_cmd_req(&req);
-}
-
-bool OtaClient::onRawFrame(const ezb_zcl_raw_frame_t *frame)
-{
-    if (!frame || !frame->header) {
-        return false;
-    }
-    const ezb_zcl_cmd_hdr_t &h = *frame->header;
-    const bool clusterSpecific  = (h.fc & 0x03U) == 0x01U;
-    if (h.cluster_id != EZB_ZCL_CLUSTER_ID_OTA_UPGRADE || !clusterSpecific || EZB_ZCL_CMD_FC_IS_MANUF_SPEC(h.fc) ||
-        !EZB_ZCL_CMD_FC_IS_TO_CLI_DIRECTION(h.fc) || h.cmd_id != EZB_ZCL_CMD_OTA_UPGRADE_IMAGE_NOTIFY_ID) {
-        return false;
-    }
-
-    // Payload: type, jitter [, manufacturer code [, image type [, file version]]]
-    const uint8_t *p = frame->payload;
-    const uint16_t n = frame->payload_length;
-    if (!p || n < 2) {
-        return false;
-    }
-    const uint8_t type = p[0];
-    if (type >= 1 && n >= 4) {
-        uint16_t manuf = p[2] | (p[3] << 8);
-        if (manuf != 0xFFFF && manuf != CONFIG_DAIBEE_MANUF_CODE) {
-            return false; // not for us
-        }
-    }
-    if (type >= 2 && n >= 6) {
-        uint16_t imageType = p[4] | (p[5] << 8);
-        if (imageType != 0xFFFF && imageType != CONFIG_DAIBEE_OTA_IMAGE_TYPE) {
-            return false;
-        }
-    }
-
-    // Jitter 1..100: answer with probability jitter/100 (ZHA sends 100).
-    const uint8_t jitter = p[1];
-    if (jitter == 0 || (jitter < 100 && (esp_random() % 100) >= jitter)) {
-        ESP_LOGI(TAG, "image notify ignored (jitter %u)", jitter);
-        return false;
-    }
-    ESP_LOGI(TAG, "image notify from 0x%04x, querying", h.src_addr.u.short_addr);
-    esp_zigbee_task_queue_post(queryInZigbeeTask, nullptr); // after the stack has finished with this frame
-    return false;
 }
 
 static void queryTimerCb(void *)
