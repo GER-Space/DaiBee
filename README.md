@@ -453,10 +453,16 @@ test/run_sim_tests.sh  # real S21Aircon/S21Link/Codec code against tools/s21sim.
 | power off | SystemMode Off | off |
 | auto / cool / heat | SystemMode Auto / Cool / Heat | heat_cool / cool / heat |
 | dry / fan | SystemMode Dry / FanOnly | dry / fan_only (if ZHA offers them) |
-| setpoint | Occupied heating and cooling setpoint (same value) | target temperature |
+| setpoint | cool: cooling setpoint (heating parked at 18.0); heat: heating setpoint (cooling parked at 30.0); otherwise both | target temperature (auto: low = high) |
 | room temp | LocalTemperature | current temperature |
 | compressor running | RunningState heat/cool/fan | hvac action |
 | fan auto / quiet,1,2 / 3 / 4,5 | FanMode auto / low / medium / high | fan mode |
+
+The Zigbee stack rejects a setpoint write that puts the heating setpoint above
+the cooling setpoint, before DaiBee sees it. That is why the setpoint the
+current mode does not use is parked at the limit; with both at the same value
+HA could only raise the temperature in cool mode (firmware before 0.3.1:
+`INVALID_VALUE` when lowering it).
 
 Writes: low -> speed 1, medium -> speed 3, high -> speed 5.
 Exact fan speeds (incl. quiet), swing, powerful and econo: DaiBee cluster, see

@@ -1,5 +1,7 @@
 #include "zigbee/ThermostatEp.h"
 
+#include <cstring>
+
 #include "esp_app_desc.h"
 #include "esp_log.h"
 #include "ezbee/zha.h"
@@ -7,6 +9,8 @@
 #include "sdkconfig.h"
 
 #include "zigbee/DaiBeeCluster.h"
+#include "zigbee/ThermostatSetpoints.h"
+#include "zigbee/ZbDevice.h"
 
 namespace daibee {
 
@@ -176,6 +180,17 @@ ezb_af_ep_desc_t ThermostatEp::createEndpoint()
     addThermostatAttr(thermo, EZB_ZCL_ATTR_THERMOSTAT_THERMOSTAT_RUNNING_STATE_ID, &running);
     addThermostatAttr(thermo, EZB_ZCL_ATTR_THERMOSTAT_OUTDOOR_TEMPERATURE_ID, &outdoor);
     addThermostatAttr(thermo, EZB_ZCL_ATTR_THERMOSTAT_AC_TYPE_ID, &acType);
+
+    // The stack checks setpoint writes against the dead band; Daikin needs 0 (see ThermostatSetpoints.h).
+    int8_t              db     = -1;
+    ezb_zcl_attr_desc_t dbDesc = ezb_zcl_cluster_get_attr_desc(thermo, EZB_ZCL_ATTR_THERMOSTAT_MIN_SETPOINT_DEAD_BAND_ID,
+                                                               EZB_ZCL_STD_MANUF_CODE);
+    if (dbDesc != EZB_INVALID_ZCL_ATTR_DESC) {
+        ezb_zcl_attr_desc_get_value(dbDesc, &db);
+    }
+    if (db != 0) {
+        ESP_LOGW(TAG, "setpoint dead band is %d (0.1 C), setpoint writes may be rejected", db);
+    }
 
     for (uint16_t attr : {EZB_ZCL_ATTR_THERMOSTAT_OCCUPIED_COOLING_SETPOINT_ID,
                           EZB_ZCL_ATTR_THERMOSTAT_OCCUPIED_HEATING_SETPOINT_ID, EZB_ZCL_ATTR_THERMOSTAT_SYSTEM_MODE_ID,
@@ -377,6 +392,7 @@ ezb_zcl_status_t ThermostatEp::onDaiBeeWrite(uint16_t attr, const void *value, c
 
     ESP_LOGI(TAG, "DaiBee write 0x%04x = %u (via %s) -> command", attr, v, path);
     sink_(cmd);
+    expectModeChange(cmd);
     return EZB_ZCL_STATUS_SUCCESS;
 }
 
@@ -406,8 +422,7 @@ void ThermostatEp::publish(const AcState &s)
 
     setAttr(EZB_ZCL_CLUSTER_ID_THERMOSTAT, EZB_ZCL_ATTR_THERMOSTAT_LOCAL_TEMPERATURE_ID, &local);
     setAttr(EZB_ZCL_CLUSTER_ID_THERMOSTAT, EZB_ZCL_ATTR_THERMOSTAT_OUTDOOR_TEMPERATURE_ID, &outdoor);
-    setAttr(EZB_ZCL_CLUSTER_ID_THERMOSTAT, EZB_ZCL_ATTR_THERMOSTAT_OCCUPIED_HEATING_SETPOINT_ID, &sp);
-    setAttr(EZB_ZCL_CLUSTER_ID_THERMOSTAT, EZB_ZCL_ATTR_THERMOSTAT_OCCUPIED_COOLING_SETPOINT_ID, &sp);
+    setSetpoints(toZclSetpoints(s));
     setAttr(EZB_ZCL_CLUSTER_ID_THERMOSTAT, EZB_ZCL_ATTR_THERMOSTAT_SYSTEM_MODE_ID, &sysMode);
     setAttr(EZB_ZCL_CLUSTER_ID_THERMOSTAT, EZB_ZCL_ATTR_THERMOSTAT_THERMOSTAT_RUNNING_STATE_ID, &running);
     setAttr(EZB_ZCL_CLUSTER_ID_FAN_CONTROL, EZB_ZCL_ATTR_FAN_CONTROL_FAN_MODE_ID, &fan);
@@ -431,6 +446,43 @@ void ThermostatEp::publish(const AcState &s)
              local, toString(s.fan));
 }
 
+void ThermostatEp::setSetpoints(const ZclSetpoints &sp)
+{
+    // Our own writes skip the stack's value check, so the order does not matter.
+    int16_t heating = sp.heating;
+    int16_t cooling = sp.cooling;
+    setAttr(EZB_ZCL_CLUSTER_ID_THERMOSTAT, EZB_ZCL_ATTR_THERMOSTAT_OCCUPIED_HEATING_SETPOINT_ID, &heating);
+    setAttr(EZB_ZCL_CLUSTER_ID_THERMOSTAT, EZB_ZCL_ATTR_THERMOSTAT_OCCUPIED_COOLING_SETPOINT_ID, &cooling);
+}
+
+void ThermostatEp::expectModeChange(const AcCommand &cmd)
+{
+    if (!cmd.power && !cmd.mode) {
+        return;
+    }
+    // Move the setpoints for the new mode right away: ZHA may write the setpoint of the new
+    // mode before the aircon reports the change (climate.set_temperature with hvac_mode).
+    // Runs after the current write has been handled; the aircon's report confirms it later.
+    AcState next = last_;
+    cmd.applyTo(next);
+    ZbDevice::post([this, next] {
+        publishing_ = true;
+        setSetpoints(toZclSetpoints(next));
+        publishing_ = false;
+    });
+}
+
+std::optional<int16_t> ThermostatEp::storedInt16(uint16_t cluster, uint16_t attr) const
+{
+    ezb_zcl_attr_desc_t desc =
+        ezb_zcl_get_attr_desc(kEndpoint, cluster, EZB_ZCL_CLUSTER_SERVER, attr, EZB_ZCL_STD_MANUF_CODE);
+    int16_t value;
+    if (desc == EZB_INVALID_ZCL_ATTR_DESC || ezb_zcl_attr_desc_get_value(desc, &value) != EZB_ERR_NONE) {
+        return std::nullopt;
+    }
+    return value;
+}
+
 // --------------------------------------------------------------------------------------------
 // ZCL -> commands
 // --------------------------------------------------------------------------------------------
@@ -449,9 +501,18 @@ ezb_zcl_status_t ThermostatEp::onSetAttr(const ezb_zcl_set_attr_value_message_t 
     if (clusterId == EZB_ZCL_CLUSTER_ID_THERMOSTAT) {
         switch (attr) {
         case EZB_ZCL_ATTR_THERMOSTAT_OCCUPIED_HEATING_SETPOINT_ID:
-        case EZB_ZCL_ATTR_THERMOSTAT_OCCUPIED_COOLING_SETPOINT_ID:
-            cmd.setpoint = clampSetpoint(*static_cast<const int16_t *>(value));
+        case EZB_ZCL_ATTR_THERMOSTAT_OCCUPIED_COOLING_SETPOINT_ID: {
+            int16_t written;
+            std::memcpy(&written, value, sizeof(written));
+            // In auto (heat_cool) HA writes low and high together; only the one that
+            // changed is meant. The stored value is the last one written or published.
+            if (storedInt16(clusterId, attr) == written) {
+                ESP_LOGD(TAG, "setpoint 0x%04x = %d unchanged, no command", attr, written);
+                return EZB_ZCL_STATUS_SUCCESS;
+            }
+            cmd.setpoint = clampSetpoint(written);
             break;
+        }
         case EZB_ZCL_ATTR_THERMOSTAT_SYSTEM_MODE_ID:
             if (!fromSystemMode(*static_cast<const uint8_t *>(value), cmd)) {
                 return EZB_ZCL_STATUS_INVALID_VALUE;
@@ -472,6 +533,7 @@ ezb_zcl_status_t ThermostatEp::onSetAttr(const ezb_zcl_set_attr_value_message_t 
 
     ESP_LOGI(TAG, "write 0x%04x/0x%04x -> command", clusterId, attr);
     sink_(cmd);
+    expectModeChange(cmd);
     return EZB_ZCL_STATUS_SUCCESS;
 }
 

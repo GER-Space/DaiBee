@@ -8,6 +8,7 @@
 // All methods run in the Zigbee task context.
 
 #include <functional>
+#include <optional>
 
 #include "esp_zigbee.h"
 
@@ -15,6 +16,7 @@
 
 #include "ac/AcState.h"
 #include "zigbee/DaiBeeCluster.h"
+#include "zigbee/ThermostatSetpoints.h"
 
 namespace daibee {
 
@@ -58,6 +60,9 @@ public:
 private:
     void setAttr(uint16_t cluster, uint16_t attr, void *value, uint16_t manufCode = EZB_ZCL_STD_MANUF_CODE);
     void addDaiBeeCluster(ezb_af_ep_desc_t ep);
+    void setSetpoints(const ZclSetpoints &sp);
+    void expectModeChange(const AcCommand &cmd);
+    std::optional<int16_t> storedInt16(uint16_t cluster, uint16_t attr) const;
 
     CommandSink  sink_;
     RunHoursSink runHoursSink_;

@@ -4,6 +4,7 @@
 #include <cstdio>
 
 #include "util/RunCounter.h"
+#include "zigbee/ThermostatSetpoints.h"
 #include "zigbee/DaiBeeCluster.h"
 
 using namespace daibee;
@@ -220,6 +221,49 @@ static void testRunCounter()
     CHECK(fresh.seconds() == 1);
 }
 
+// The stack rejects heating > cooling - dead band (0). Every setpoint HA may write in the
+// current mode, from 18.0 to 30.0, has to pass that check against the parked other setpoint.
+static bool stackAccepts(const ZclSetpoints &stored, bool coolingWrite, int16_t value)
+{
+    return coolingWrite ? value >= stored.heating : value <= stored.cooling;
+}
+
+static void testZclSetpoints()
+{
+    AcState s;
+    s.online   = true;
+    s.power    = true;
+    s.setpoint = 2400;
+
+    s.mode = AcMode::Cool;
+    CHECK((toZclSetpoints(s) == ZclSetpoints{1800, 2400}));
+    s.mode = AcMode::Heat;
+    CHECK((toZclSetpoints(s) == ZclSetpoints{2400, 3000}));
+    s.mode = AcMode::Auto;
+    CHECK((toZclSetpoints(s) == ZclSetpoints{2400, 2400}));
+    s.mode = AcMode::Dry;
+    CHECK((toZclSetpoints(s) == ZclSetpoints{2400, 2400}));
+    s.mode = AcMode::Fan;
+    CHECK((toZclSetpoints(s) == ZclSetpoints{2400, 2400}));
+    s.mode  = AcMode::Cool;
+    s.power = false; // off: nothing to park, HA does not set a temperature
+    CHECK((toZclSetpoints(s) == ZclSetpoints{2400, 2400}));
+
+    // The reported failure: cool mode at 24.0, HA writes cooling 23.5.
+    s.power = true;
+    for (int16_t sp = kSetpointMin; sp <= kSetpointMax; sp += 50) {
+        s.setpoint = sp;
+        for (int16_t w = kSetpointMin; w <= kSetpointMax; w += 50) {
+            s.mode = AcMode::Cool;
+            CHECK(stackAccepts(toZclSetpoints(s), true, w));
+            s.mode = AcMode::Heat;
+            CHECK(stackAccepts(toZclSetpoints(s), false, w));
+        }
+    }
+    s.setpoint = 2400; // old mapping (both equal) failed exactly here
+    CHECK(!stackAccepts(ZclSetpoints{2400, 2400}, true, 2350));
+}
+
 static void testSensors()
 {
     AcState s;
@@ -257,6 +301,7 @@ int main()
     testRunHoursWrite();
     testRunningConditions();
     testRunCounter();
+    testZclSetpoints();
     testSensors();
     std::printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
