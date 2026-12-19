@@ -13,6 +13,7 @@
 // Plain C++, unit tested on the host.
 
 #include <cstdint>
+#include <optional>
 
 #include "ac/AcState.h"
 
@@ -34,6 +35,23 @@ inline ZclSetpoints toZclSetpoints(const AcState &s)
         return {s.setpoint, kSetpointMax};
     }
     return {s.setpoint, s.setpoint};
+}
+
+// A setpoint write from ZHA. `seen` is what DaiBee last put into (or accepted for) the two
+// attributes; it is updated here. Returns the setpoint for the aircon, or nothing when the
+// write does not change the value: in auto (heat_cool) HA writes low and high together and
+// only the changed one is meant.
+//
+// Do not compare with the attribute itself: the stack stores the written value before it
+// tells DaiBee about the write, so the attribute always equals the written value.
+inline std::optional<int16_t> setpointFromWrite(ZclSetpoints &seen, bool cooling, int16_t written)
+{
+    int16_t &slot = cooling ? seen.cooling : seen.heating;
+    if (slot == written) {
+        return std::nullopt;
+    }
+    slot = written;
+    return clampSetpoint(written);
 }
 
 } // namespace daibee

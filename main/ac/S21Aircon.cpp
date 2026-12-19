@@ -150,6 +150,10 @@ bool S21Aircon::write(const S21Frame &frame)
 
 void S21Aircon::send(const AcCommand &cmd)
 {
+    // Publish for sure on the second poll after this: a unit that applies a write with
+    // a delay would otherwise flash the old value in HA right after the command.
+    forcePublishIn_ = 2;
+
     AcState target = state_;
     cmd.applyTo(target);
     target.setpoint = clampSetpoint(target.setpoint);
@@ -180,7 +184,8 @@ void S21Aircon::send(const AcCommand &cmd)
 
 void S21Aircon::publishIfChanged()
 {
-    if (havePublished_ && published_ == state_) {
+    const bool force = forcePublishIn_ > 0 && --forcePublishIn_ == 0;
+    if (havePublished_ && published_ == state_ && !force) {
         return;
     }
     published_     = state_;

@@ -453,6 +453,15 @@ void ThermostatEp::setSetpoints(const ZclSetpoints &sp)
     int16_t cooling = sp.cooling;
     setAttr(EZB_ZCL_CLUSTER_ID_THERMOSTAT, EZB_ZCL_ATTR_THERMOSTAT_OCCUPIED_HEATING_SETPOINT_ID, &heating);
     setAttr(EZB_ZCL_CLUSTER_ID_THERMOSTAT, EZB_ZCL_ATTR_THERMOSTAT_OCCUPIED_COOLING_SETPOINT_ID, &cooling);
+    seenSetpoints_ = sp;
+}
+
+void ThermostatEp::restoreLater(const char *why)
+{
+    // The stack has already stored the rejected value and answered SUCCESS (it ignores the
+    // status DaiBee returns from the set-attr callback). Put the aircon's state back.
+    ESP_LOGW(TAG, "%s: attributes restored", why);
+    ZbDevice::post([this] { publish(last_); });
 }
 
 void ThermostatEp::expectModeChange(const AcCommand &cmd)
@@ -470,17 +479,6 @@ void ThermostatEp::expectModeChange(const AcCommand &cmd)
         setSetpoints(toZclSetpoints(next));
         publishing_ = false;
     });
-}
-
-std::optional<int16_t> ThermostatEp::storedInt16(uint16_t cluster, uint16_t attr) const
-{
-    ezb_zcl_attr_desc_t desc =
-        ezb_zcl_get_attr_desc(kEndpoint, cluster, EZB_ZCL_CLUSTER_SERVER, attr, EZB_ZCL_STD_MANUF_CODE);
-    int16_t value;
-    if (desc == EZB_INVALID_ZCL_ATTR_DESC || ezb_zcl_attr_desc_get_value(desc, &value) != EZB_ERR_NONE) {
-        return std::nullopt;
-    }
-    return value;
 }
 
 // --------------------------------------------------------------------------------------------
@@ -504,17 +502,18 @@ ezb_zcl_status_t ThermostatEp::onSetAttr(const ezb_zcl_set_attr_value_message_t 
         case EZB_ZCL_ATTR_THERMOSTAT_OCCUPIED_COOLING_SETPOINT_ID: {
             int16_t written;
             std::memcpy(&written, value, sizeof(written));
-            // In auto (heat_cool) HA writes low and high together; only the one that
-            // changed is meant. The stored value is the last one written or published.
-            if (storedInt16(clusterId, attr) == written) {
+            auto sp = setpointFromWrite(seenSetpoints_, attr == EZB_ZCL_ATTR_THERMOSTAT_OCCUPIED_COOLING_SETPOINT_ID,
+                                        written);
+            if (!sp) {
                 ESP_LOGD(TAG, "setpoint 0x%04x = %d unchanged, no command", attr, written);
                 return EZB_ZCL_STATUS_SUCCESS;
             }
-            cmd.setpoint = clampSetpoint(written);
+            cmd.setpoint = *sp;
             break;
         }
         case EZB_ZCL_ATTR_THERMOSTAT_SYSTEM_MODE_ID:
             if (!fromSystemMode(*static_cast<const uint8_t *>(value), cmd)) {
+                restoreLater("unsupported system mode");
                 return EZB_ZCL_STATUS_INVALID_VALUE;
             }
             break;
@@ -525,6 +524,7 @@ ezb_zcl_status_t ThermostatEp::onSetAttr(const ezb_zcl_set_attr_value_message_t 
         return onDaiBeeWrite(attr, value, "set-attr callback");
     } else if (clusterId == EZB_ZCL_CLUSTER_ID_FAN_CONTROL && attr == EZB_ZCL_ATTR_FAN_CONTROL_FAN_MODE_ID) {
         if (!fromFanMode(*static_cast<const uint8_t *>(value), cmd)) {
+            restoreLater("unsupported fan mode");
             return EZB_ZCL_STATUS_INVALID_VALUE;
         }
     } else {

@@ -62,11 +62,12 @@ private:
     void addDaiBeeCluster(ezb_af_ep_desc_t ep);
     void setSetpoints(const ZclSetpoints &sp);
     void expectModeChange(const AcCommand &cmd);
-    std::optional<int16_t> storedInt16(uint16_t cluster, uint16_t attr) const;
+    void restoreLater(const char *why);
 
     CommandSink  sink_;
     RunHoursSink runHoursSink_;
-    AcState     last_;          // last state published, used for mode-dependent mapping
+    AcState      last_;          // last state published, used for mode-dependent mapping
+    ZclSetpoints seenSetpoints_{last_.setpoint, last_.setpoint}; // last published or accepted setpoints
     bool        publishing_ = false;
 
     // Last DaiBee write, to drop the same write arriving through the second callback.

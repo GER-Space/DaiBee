@@ -39,13 +39,11 @@ void FakeAircon::run()
     for (;;) {
         // Wake up on a command, or after the simulation period.
         if (xQueueReceive(queue_, &cmd, kSimulationPeriod) == pdTRUE) {
-            AcState before = state_;
             cmd.applyTo(state_);
+            state_.setpoint = clampSetpoint(state_.setpoint);
             ESP_LOGI(TAG, "command -> power=%d mode=%s setpoint=%d fan=%s", state_.power, toString(state_.mode),
                      state_.setpoint, toString(state_.fan));
-            if (!(before == state_)) {
-                publish();
-            }
+            publish(); // always: HA stored what it wrote, this puts the applied value back
         } else {
             simulateStep();
         }
