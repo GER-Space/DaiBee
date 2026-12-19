@@ -203,14 +203,8 @@ zha:
 **With the integration**: each DaiBee release in HACS contains the matching
 firmware. After updating DaiBee in HACS and restarting Home Assistant, the
 integration copies it to `/config/zigbee_ota` (and removes older DaiBee files
-there). The update shows up on the device page in ZHA; click **Install**.
-ZHA then sends an ImageNotify and DaiBee asks for the image right away (since
-0.2.2). DaiBee also asks by itself 5 minutes after boot and then daily.
-
-Updating a device that runs 0.2.0 or 0.2.1: those ignore the ImageNotify, and
-ZHA gives up after 30 s ("The device did not start downloading the firmware").
-Press RESET on the board (or power-cycle it) and click Install about 4 min 45 s
-later, so ZHA is waiting when DaiBee sends its own query at 5 minutes.
+there). DaiBee asks for updates 5 minutes after boot and then daily; the update
+shows up on the device page in ZHA. Click install.
 
 **Manually** (own builds):
 
