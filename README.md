@@ -230,10 +230,36 @@ as a workflow artifact (version 0.0.0) to check that everything compiles.
 
 ## Switching to the real aircon
 
+Release builds already use the S21 backend. For own builds:
 `idf.py menuconfig` -> DaiBee -> Aircon backend -> **Daikin S21 over UART**.
 
 Defaults: UART1, RX = GPIO10 (from S21 pin 2), TX = GPIO11 (to S21 pin 3),
-no inversion (the BerryBase BSS138 shifter does not invert).
+no inversion (the level shifter does not invert).
+
+### Level shifter
+
+The BerryBase LLC-35 has two kinds of channels:
+
+- **TX channels** (TXI on the LV side, TXO on the HV side): MOSFET, shift in
+  both directions.
+- **RX channels** (RXI on the HV side, RXO on the LV side): only a resistor
+  divider, 5 V -> 3.3 V. They cannot raise the ESP32's 3.3 V TX to 5 V.
+
+Use the **two TX channels**, one per signal, and leave the RX pins unused.
+Power: HV = 5 V, LV = 3V3 from the board, GND on both sides.
+
+### Wiring at the aircon
+
+| S21 pin | Connection |
+|---|---|
+| 1 | not connected |
+| 2 (aircon TX) | -> TX channel 1, HV side (TXO) -> LV side (TXI) -> GPIO10 |
+| 3 (aircon RX) | <- TX channel 2, HV side (TXO) <- LV side (TXI) <- GPIO11 |
+| 4 (12-14 V) | -> buck converter IN; buck 5 V OUT -> board 5V0 and shifter HV |
+| 5 (GND) | -> buck GND, board GND, shifter GND (both sides) |
+
+Board 3V3 -> shifter LV. Never connect USB while the board runs from the buck
+converter. Check the S21 pinout of your unit before connecting.
 
 Test against a simulator first (USB-TTL adapter on 5 V), see below.
 
@@ -248,9 +274,14 @@ idf.py menuconfig   # Component config -> Log -> Log Level -> Default log verbos
 `tools/s21sim.py` pretends to be a Daikin indoor unit. It runs on Windows
 directly (no WSL needed) or on Linux, and needs Python 3.8+ and pyserial.
 
-Wiring: USB-TTL adapter (jumper on 5 V) TXD -> shifter HV1 -> LV1 -> GPIO10,
-GPIO11 -> LV2 -> HV2 -> adapter RXD, adapter 5V -> HV, board 3V3 -> LV, all
-GNDs together. The board itself stays powered from its USB port.
+Wiring (both signals through the shifter's **TX channels**, see "Level
+shifter" above): USB-TTL adapter (jumper on 5 V) TXD -> TX channel 1 HV side
+(TXO) -> LV side (TXI) -> GPIO10; GPIO11 -> TX channel 2 LV side (TXI) -> HV
+side (TXO) -> adapter RXD; adapter 5V -> HV, board 3V3 -> LV, all GNDs
+together. The board itself stays powered from its USB port.
+
+Without the shifter, for a quick test: adapter jumper on **3.3 V**, adapter TXD
+-> GPIO10, GPIO11 -> adapter RXD, GND -> GND.
 
 ```bash
 pip install pyserial
