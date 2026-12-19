@@ -12,16 +12,16 @@ Status of this version:
 | Part | State |
 |---|---|
 | Zigbee router, pairing with ZHA, rejoin after reboot | done |
-| Thermostat (0x0201): power/mode, setpoint, room/outdoor temp, running state | done |
+| Thermostat (0x0201): power/mode, setpoint, room/outdoor temp, running state | done; since 0.2.1 changes at the aircon (setpoint, mode, running state, fan mode) are reported to HA right away, tested with Faikout's simulator |
 | Fan Control (0x0202): low / medium / high / auto | done |
-| Zigbee OTA client (ZHA local folder), automatic rollback of bad images | done, update to 0.2.0 via ZHA tested on hardware (rollback not yet triggered) |
+| Zigbee OTA client (ZHA local folder), automatic rollback of bad images | done, updates to 0.2.0 and 0.2.1 via ZHA tested on two boards (rollback not yet triggered) |
 | BOOT button held 5 s: leave network and re-pair | done |
 | Fake aircon backend for development | done |
-| S21 link layer (UART 2400 8E2, framing, checksum escape, ACK/NAK) | done, tested on hardware against `tools/s21sim.py` (USB-TTL adapter, level shifter) |
-| S21 codec: power/mode/setpoint/fan, swing, powerful, econo, room/outdoor/coil temp, compressor | done, unit tested and tested against `tools/s21sim.py`; **not yet tried on a real Daikin unit** |
+| S21 link layer (UART 2400 8E2, framing, checksum escape, ACK/NAK) | done, tested on hardware against `tools/s21sim.py` and Faikout's simulator (USB-TTL adapter, level shifter) |
+| S21 codec: power/mode/setpoint/fan, swing, powerful, econo, room/outdoor/coil temp, compressor | done, unit tested; tested against `tools/s21sim.py` and Faikout's simulator (all polled queries answered and decoded; `RG` is unknown there and dropped after 3 NAKs as designed); **not yet tried on a real Daikin unit** |
 | DaiBee cluster 0xFC00 + ZHA quirk (fan speeds, swing, powerful, econo, sensors) | done, tested in Home Assistant with the simulator (both directions, reporting after Reconfigure); quirk tests against zha 0.0.80, 1.4.1 and 2.5.2 |
 | Home Assistant integration (HACS): registers the quirk, delivers firmware to ZHA's OTA folder | done, installed via HACS and used for the 0.2.0 OTA update in Home Assistant; tests with the HA test harness (HA 2026.2) |
-| Release builds in GitHub Actions (firmware, OTA file, HACS zip) | done, first release 0.2.0 |
+| Release builds in GitHub Actions (firmware, OTA file, HACS zip) | done, releases 0.2.0 and 0.2.1 |
 
 Built and tested to compile with **ESP-IDF v5.5.6** and **esp-zigbee-lib 2.1.1**.
 
@@ -315,6 +315,29 @@ Options: `-v` (verbose), `--no-drift`, `--disable RH,Ra`, `--room 24`,
 Reply formats follow the Faikout wiki. The simulator checks wiring and firmware
 logic; whether a real unit behaves the same is only proven on the unit itself
 (or against the Faikout simulator).
+
+## Faikout simulator (cross-check)
+
+Faikout's own S21 simulator (`Tools/Simulators/faikin-s21` in
+[ESP32-Faikout](https://codeberg.org/RevK/ESP32-Faikout)) comes from people who
+tested against real Daikin units, so it checks DaiBee's reading of the protocol
+rather than only the wiring. It is a Linux program; on Windows run it in WSL
+with the USB-TTL adapter passed through by `usbipd` (the board stays on
+Windows).
+
+```bash
+# WSL, once per start: CH340 driver (or put "ch341" in /etc/modules-load.d/ch341.conf)
+sudo modprobe ch341
+# build
+cd ESP32-Faikout/Tools/Simulators && make faikin-s21 s21-control
+# faikin-s21 does not set the port speed on Linux: set it before every start
+stty -F /dev/ttyUSB0 2400 cs8 parenb -parodd cstopb raw -echo -ixon -ixoff
+./faikin-s21 -p /dev/ttyUSB0 -v -V power on mode 3 temp 22.5 fan 3
+```
+
+`mode` is put into the reply as given, i.e. the S21 code: 1 auto, 2 dry,
+3 cool, 4 heat, 6 fan only (the numbers in its `--help` are a different
+enumeration). `fan` 0 = auto, 1-5 = speed, 6 = quiet. It does not know `RG`.
 
 ## S21 protocol
 
