@@ -155,9 +155,21 @@ Entities on the DaiBee device page:
 | Coil temperature | sensor (diagnostic) | °C |
 | Compressor frequency | sensor (diagnostic) | Hz |
 | Aircon connected | binary sensor (diagnostic) | S21 link answers |
+| Free memory | sensor (diagnostic) | bytes of free heap on the board |
+| Lowest free memory | sensor (diagnostic) | lowest free heap since the last restart |
+| CPU load | sensor (diagnostic) | % over the last minute |
+| Uptime | sensor (diagnostic) | seconds since the last restart |
+| Last restart reason | sensor (diagnostic) | Power on, External, Software, Crash, Watchdog, Brownout, Other |
 
 ZHA sets up reporting for these attributes when the device is paired with the
 quirk active.
+
+The board values (memory, CPU load, uptime, restart reason) come with firmware
+0.3.0. The board samples them once a minute and reports them at most once a
+minute, at least once an hour. After updating, click **Reconfigure** on the
+device page once so ZHA sets up their reporting. A restart reason of Crash,
+Watchdog or Brownout, or a lowest free memory that keeps falling, is worth a
+look at the debug log (Brownout usually means the 5 V supply sags).
 
 Since firmware 0.2.1 the thermostat's setpoints, system mode and running state
 and the fan mode are reported too (the ZCL spec marks them as not reportable,
@@ -184,6 +196,11 @@ Manufacturer-specific, manufacturer code `0x131B`, endpoint 1. Defined in
 | 0x0011 | coil_temperature | int16 | R, report | 0.01 °C, 0x8000 unknown |
 | 0x0012 | outdoor_temperature | int16 | R, report | 0.01 °C, 0x8000 unknown |
 | 0x0013 | aircon_connected | bool | R, report | |
+| 0x0020 | free_heap | uint32 | R, report | bytes |
+| 0x0021 | min_free_heap | uint32 | R, report | bytes, since the last restart |
+| 0x0022 | cpu_load | uint8 | R, report | %, 0xFF unknown (firmware built without FreeRTOS run-time stats) |
+| 0x0023 | uptime | uint32 | R, report | seconds |
+| 0x0024 | reset_reason | enum8 | R, report | 0 unknown, 1 power on, 2 external, 3 software, 4 crash, 5 watchdog, 6 brownout, 7 other |
 
 ## OTA updates via ZHA
 

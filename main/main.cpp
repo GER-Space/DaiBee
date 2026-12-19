@@ -11,6 +11,7 @@
 #include "ac/FakeAircon.h"
 #include "ac/S21Aircon.h"
 #include "bridge/Bridge.h"
+#include "util/Diagnostics.h"
 #include "util/ResetButton.h"
 #include "zigbee/ZbDevice.h"
 
@@ -56,4 +57,7 @@ extern "C" void app_main(void)
 
     ZbDevice::start(bridge.endpoint(), [] { bridge.startAircon(); });
     ResetButton::start();
+    Diagnostics::start([](const cluster::Diagnostics &d) {
+        ZbDevice::post([d] { bridge.endpoint().publishDiagnostics(d); });
+    });
 }

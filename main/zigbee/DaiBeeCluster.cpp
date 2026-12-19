@@ -66,6 +66,18 @@ Values toValues(const AcState &s)
     return v;
 }
 
+uint8_t cpuLoadPercent(uint64_t idleDelta, uint64_t totalDelta)
+{
+    if (totalDelta == 0) {
+        return kCpuLoadUnknown;
+    }
+    if (idleDelta >= totalDelta) {
+        return 0;
+    }
+    // Round to nearest: busy share = (total - idle) / total.
+    return static_cast<uint8_t>(((totalDelta - idleDelta) * 100 + totalDelta / 2) / totalDelta);
+}
+
 WriteResult fromWrite(uint16_t attrId, const void *value, AcCommand &cmd)
 {
     if (!value) {

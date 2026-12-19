@@ -14,6 +14,7 @@
 #include "freertos/FreeRTOS.h"
 
 #include "ac/AcState.h"
+#include "zigbee/DaiBeeCluster.h"
 
 namespace daibee {
 
@@ -41,6 +42,9 @@ public:
     // two callbacks (core set-attr and the custom cluster handler); `path` names
     // the one used, duplicates are dropped.
     ezb_zcl_status_t onDaiBeeWrite(uint16_t attr, const void *value, const char *path);
+
+    // Board health (free heap, CPU load, ...) into the DaiBee cluster. Zigbee task only.
+    void publishDiagnostics(const cluster::Diagnostics &d);
 
 private:
     void setAttr(uint16_t cluster, uint16_t attr, void *value, uint16_t manufCode = EZB_ZCL_STD_MANUF_CODE);

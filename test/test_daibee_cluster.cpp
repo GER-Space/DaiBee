@@ -124,6 +124,24 @@ static void testMode()
     CHECK(bad.empty());
 }
 
+static void testDiagnostics()
+{
+    CHECK(attr::FreeHeap == 0x0020 && attr::MinFreeHeap == 0x0021 && attr::CpuLoad == 0x0022);
+    CHECK(attr::Uptime == 0x0023 && attr::ResetReasonAttr == 0x0024);
+    CHECK(kCpuLoadUnknown == 0xFF);
+    CHECK(static_cast<uint8_t>(ResetReason::Software) == 3 && static_cast<uint8_t>(ResetReason::Watchdog) == 5);
+
+    CHECK(cpuLoadPercent(0, 0) == kCpuLoadUnknown);          // no time passed
+    CHECK(cpuLoadPercent(1000, 1000) == 0);                  // all idle
+    CHECK(cpuLoadPercent(2000, 1000) == 0);                  // idle > total (rounding between counters)
+    CHECK(cpuLoadPercent(0, 1000) == 100);                   // never idle
+    CHECK(cpuLoadPercent(950, 1000) == 5);
+    CHECK(cpuLoadPercent(955, 1000) == 5);                   // 4.5 % rounds to 5
+    CHECK(cpuLoadPercent(956, 1000) == 4);
+    CHECK(cpuLoadPercent(59'000'000, 60'000'000) == 2);      // 1.67 %
+    CHECK(cpuLoadPercent(1, 60'000'000) == 100);
+}
+
 static void testSensors()
 {
     AcState s;
@@ -157,6 +175,7 @@ int main()
     testSwing();
     testBooleans();
     testMode();
+    testDiagnostics();
     testSensors();
     std::printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

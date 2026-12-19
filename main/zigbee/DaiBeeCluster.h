@@ -15,6 +15,11 @@
 //   0x0011  coil_temperature       int16   R, report      0.01 C, 0x8000 = unknown
 //   0x0012  outdoor_temperature    int16   R, report      0.01 C, 0x8000 = unknown
 //   0x0013  aircon_connected       bool    R, report      S21 link answers
+//   0x0020  free_heap              uint32  R, report      bytes
+//   0x0021  min_free_heap          uint32  R, report      bytes, lowest since boot
+//   0x0022  cpu_load               uint8   R, report      %, last minute; 0xFF = unknown
+//   0x0023  uptime                 uint32  R, report      seconds since boot
+//   0x0024  reset_reason           enum8   R, report      see ResetReason
 //
 // This file is plain C++ (no ESP-IDF), so the mapping is unit tested on the host.
 
@@ -36,6 +41,11 @@ constexpr uint16_t CompressorFrequency = 0x0010;
 constexpr uint16_t CoilTemperature     = 0x0011;
 constexpr uint16_t OutdoorTemperature  = 0x0012;
 constexpr uint16_t AirconConnected     = 0x0013;
+constexpr uint16_t FreeHeap            = 0x0020;
+constexpr uint16_t MinFreeHeap         = 0x0021;
+constexpr uint16_t CpuLoad             = 0x0022;
+constexpr uint16_t Uptime              = 0x0023;
+constexpr uint16_t ResetReasonAttr     = 0x0024;
 } // namespace attr
 
 enum class FanSpeed : uint8_t { Auto = 0, Quiet = 1, Speed1 = 2, Speed2 = 3, Speed3 = 4, Speed4 = 5, Speed5 = 6 };
@@ -44,6 +54,31 @@ enum class Swing : uint8_t { Off = 0, Vertical = 1, Horizontal = 2, Both = 3 };
 enum class Mode : uint8_t { Off = 0, Auto = 1, Cool = 2, Heat = 3, Dry = 4, FanOnly = 5 };
 
 constexpr int16_t kTempUnknown = static_cast<int16_t>(0x8000);
+constexpr uint8_t kCpuLoadUnknown = 0xFF;
+
+// Why the board last started (simplified from esp_reset_reason_t).
+enum class ResetReason : uint8_t {
+    Unknown  = 0,
+    PowerOn  = 1,
+    External = 2, // reset pin / RESET button
+    Software = 3, // esp_restart: OTA update, factory reset
+    Crash    = 4, // panic, exception, CPU lockup
+    Watchdog = 5, // interrupt, task or other watchdog
+    Brownout = 6, // supply voltage dropped
+    Other    = 7,
+};
+
+// Board health, sampled periodically (util/Diagnostics).
+struct Diagnostics {
+    uint32_t freeHeap;
+    uint32_t minFreeHeap;
+    uint8_t  cpuLoad;
+    uint32_t uptimeS;
+    uint8_t  resetReason;
+};
+
+// CPU load in percent from the idle task's share of a time window.
+uint8_t cpuLoadPercent(uint64_t idleDelta, uint64_t totalDelta);
 
 // Attribute values for one AcState, in ZCL representation (bool = uint8_t 0/1).
 struct Values {

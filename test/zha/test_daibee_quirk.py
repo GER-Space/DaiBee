@@ -29,7 +29,7 @@ MANUF_CODE = 0x131B
 CLUSTER_ID = 0xFC00
 
 # ZCL data types
-ENUM8, BOOL, UINT16, INT16 = 0x30, 0x10, 0x21, 0x29
+ENUM8, BOOL, UINT8, UINT16, UINT32, INT16 = 0x30, 0x10, 0x20, 0x21, 0x23, 0x29
 
 # DaiBee signature: what the firmware's endpoint 1 announces.
 IN_CLUSTERS = (0x0000, 0x0003, 0x0201, 0x0202, CLUSTER_ID)
@@ -156,6 +156,11 @@ def test_cluster_definition(quirked):
         "coil_temperature": (0x0011, INT16),
         "outdoor_temperature": (0x0012, INT16),
         "aircon_connected": (0x0013, BOOL),
+        "free_heap": (0x0020, UINT32),
+        "min_free_heap": (0x0021, UINT32),
+        "cpu_load": (0x0022, UINT8),
+        "uptime": (0x0023, UINT32),
+        "reset_reason": (0x0024, ENUM8),
     }
     for name, (attr_id, dtype) in expected.items():
         attr = c.find_attribute(name)
@@ -181,6 +186,11 @@ def test_entities(quirked):
         "coil_temperature": ("Sensor", "Coil temperature"),
         "compressor_frequency": ("Sensor", "Compressor frequency"),
         "aircon_connected": ("BinarySensor", "Aircon connected"),
+        "free_heap": ("Sensor", "Free memory"),
+        "min_free_heap": ("Sensor", "Lowest free memory"),
+        "cpu_load": ("Sensor", "CPU load"),
+        "uptime": ("Sensor", "Uptime"),
+        "reset_reason": ("EnumSensor", "Last restart reason"),
     }
     assert set(entities) == set(expected)
     for suffix, (cls, name) in expected.items():
@@ -190,7 +200,8 @@ def test_entities(quirked):
     # Controls are regular entities, the technical values are diagnostics.
     for suffix in ("ac_mode", "fan_speed", "swing", "powerful", "econo", "outdoor_temperature"):
         assert entities[suffix]._attr_entity_category is None, suffix
-    for suffix in ("coil_temperature", "compressor_frequency", "aircon_connected"):
+    for suffix in ("coil_temperature", "compressor_frequency", "aircon_connected", "free_heap", "min_free_heap",
+                   "cpu_load", "uptime", "reset_reason"):
         assert str(entities[suffix]._attr_entity_category).endswith("diagnostic"), suffix
 
     assert options(entities["fan_speed"]) == ["Auto", "Quiet", "Speed 1", "Speed 2", "Speed 3", "Speed 4", "Speed 5"]
@@ -207,7 +218,8 @@ def test_every_entity_binds_and_configures_reporting(quirked):
         assert cfg.bind, suffix
         attr_cfg = cfg.attributes[suffix]
         assert attr_cfg.reporting is not None, suffix
-        assert attr_cfg.reporting.max_interval == 300, suffix
+        diagnostic = suffix in ("free_heap", "min_free_heap", "cpu_load", "uptime", "reset_reason")
+        assert attr_cfg.reporting.max_interval == (3600 if diagnostic else 300), suffix
 
 
 # --- HA -> device ---------------------------------------------------------------------
@@ -326,6 +338,32 @@ def test_reports_update_entities(quirked):
     assert entities["coil_temperature"].native_value == 12.0
     assert entities["outdoor_temperature"].native_value == -5.5
     assert entities["aircon_connected"].is_on
+
+
+def test_diagnostics_reports(quirked):
+    qdev, entities = quirked
+    deliver(
+        qdev,
+        report_frame(
+            [
+                (0x0020, UINT32, (123456).to_bytes(4, "little")),
+                (0x0021, UINT32, (98765).to_bytes(4, "little")),
+                (0x0022, UINT8, b"\x07"),
+                (0x0023, UINT32, (86400).to_bytes(4, "little")),
+                (0x0024, ENUM8, b"\x03"),
+            ]
+        ),
+    )
+    assert entities["free_heap"].native_value == 123456
+    assert entities["min_free_heap"].native_value == 98765
+    assert entities["cpu_load"].native_value == 7
+    assert entities["uptime"].native_value == 86400
+    reason = entities["reset_reason"]
+    assert str(reason.native_value).lower().endswith("software")
+
+    deliver(qdev, report_frame([(0x0022, UINT8, b"\xff"), (0x0024, ENUM8, b"\x05")]))
+    assert entities["cpu_load"].native_value is None  # firmware could not measure
+    assert str(entities["reset_reason"].native_value).lower().endswith("watchdog")
 
 
 def test_unknown_temperature_is_none(quirked):
