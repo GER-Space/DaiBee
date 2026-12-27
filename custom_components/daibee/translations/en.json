@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "DaiBee",
-        "description": "Adds the DaiBee quirk to ZHA (fan speed, swing, powerful, econo and extra sensors for DaiBee devices) and copies DaiBee firmware updates into ZHA's OTA folder."
+        "description": "Adds the DaiBee quirk to ZHA (fan speed, swing, powerful, econo, dry-out after cooling and extra sensors for DaiBee devices) and copies DaiBee firmware updates into ZHA's OTA folder."
       }
     },
     "abort": {
@@ -31,7 +31,7 @@
   "issues": {
     "quirk_not_applied": {
       "title": "Reload ZHA for DaiBee",
-      "description": "ZHA loaded these DaiBee devices before the DaiBee quirk was registered: {devices}. Fan speed, swing, powerful, econo and the extra sensors are missing until ZHA is reloaded (Settings > Devices & services > Zigbee Home Automation > three dots > Reload) or Home Assistant is restarted. If the entities are still missing afterwards, remove the device in ZHA and pair it again."
+      "description": "ZHA loaded these DaiBee devices before the DaiBee quirk was registered: {devices}. Fan speed, swing, powerful, econo, the dry-out settings and the extra sensors are missing until ZHA is reloaded (Settings > Devices & services > Zigbee Home Automation > three dots > Reload) or Home Assistant is restarted. If the entities are still missing afterwards, remove the device in ZHA and pair it again."
     },
     "firmware_ready": {
       "title": "New DaiBee firmware ready",

@@ -328,6 +328,39 @@ static void testSetpointWrites()
     CHECK(t.commands.size() == 1 && t.commands[0] == 2350);
 }
 
+static void testDryOutWrites()
+{
+    CHECK(attr::DryOutEnabled == 0x0040 && attr::DryOutMinutes == 0x0041 && attr::DryOutActive == 0x0042);
+
+    DryOutWrite w;
+    uint8_t     on = 1, off = 0, bad = 2;
+    CHECK(dryOutWrite(attr::DryOutEnabled, &on, w) == WriteResult::Command && w.enabled == true && !w.minutes);
+    w = {};
+    CHECK(dryOutWrite(attr::DryOutEnabled, &off, w) == WriteResult::Command && w.enabled == false);
+    CHECK(dryOutWrite(attr::DryOutEnabled, &bad, w) == WriteResult::Invalid);
+
+    for (uint16_t m : {uint16_t(10), uint16_t(60), uint16_t(180)}) {
+        w = {};
+        CHECK(dryOutWrite(attr::DryOutMinutes, &m, w) == WriteResult::Command && w.minutes == m && !w.enabled);
+    }
+    for (uint16_t m : {uint16_t(0), uint16_t(9), uint16_t(181), uint16_t(0xFFFF)}) {
+        CHECK(dryOutWrite(attr::DryOutMinutes, &m, w) == WriteResult::Invalid);
+    }
+    unsigned char unaligned[3] = {0, 90, 0}; // 90 at offset 1
+    w = {};
+    CHECK(dryOutWrite(attr::DryOutMinutes, unaligned + 1, w) == WriteResult::Command && w.minutes == 90);
+
+    CHECK(dryOutWrite(attr::DryOutActive, &on, w) == WriteResult::Ignored); // read only
+    CHECK(dryOutWrite(attr::FanSpeed, &on, w) == WriteResult::Ignored);
+    CHECK(dryOutWrite(attr::DryOutMinutes, nullptr, w) == WriteResult::Invalid);
+
+    // Not aircon commands: the generic write path ignores them.
+    AcCommand cmd;
+    uint16_t  m = 60;
+    CHECK(fromWrite(attr::DryOutEnabled, &on, cmd) == WriteResult::Ignored && cmd.empty());
+    CHECK(fromWrite(attr::DryOutMinutes, &m, cmd) == WriteResult::Ignored && cmd.empty());
+}
+
 static void testSensors()
 {
     AcState s;
@@ -367,6 +400,7 @@ int main()
     testRunCounter();
     testZclSetpoints();
     testSetpointWrites();
+    testDryOutWrites();
     testSensors();
     std::printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
