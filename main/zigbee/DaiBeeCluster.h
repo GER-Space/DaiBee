@@ -22,6 +22,9 @@
 //   0x0024  reset_reason           enum8   R, report      see ResetReason
 //   0x0030  run_hours              uint32  R/W, report    hours the unit was on; write to set (0 = reset)
 //   0x0031  compressor_hours       uint32  R/W, report    hours the compressor ran; write to set
+//   0x0040  dry_out_enabled        bool    R/W, report    dry-out after cooling on/off (kept in NVS)
+//   0x0041  dry_out_minutes        uint16  R/W, report    dry-out time, 10..180 min (kept in NVS)
+//   0x0042  dry_out_active         bool    R, report      a dry-out is running
 //
 // This file is plain C++ (no ESP-IDF), so the mapping is unit tested on the host.
 
@@ -51,6 +54,9 @@ constexpr uint16_t Uptime              = 0x0023;
 constexpr uint16_t ResetReasonAttr     = 0x0024;
 constexpr uint16_t RunHours            = 0x0030;
 constexpr uint16_t CompressorHours     = 0x0031;
+constexpr uint16_t DryOutEnabled       = 0x0040;
+constexpr uint16_t DryOutMinutes       = 0x0041;
+constexpr uint16_t DryOutActive        = 0x0042;
 } // namespace attr
 
 enum class FanSpeed : uint8_t { Auto = 0, Quiet = 1, Speed1 = 2, Speed2 = 3, Speed3 = 4, Speed4 = 5, Speed5 = 6 };
@@ -124,5 +130,14 @@ enum class WriteResult {
 
 // A write from the coordinator. value points to the ZCL value (uint8_t for enum8/bool).
 WriteResult fromWrite(uint16_t attrId, const void *value, AcCommand &cmd);
+
+// A write to the dry-out settings (bridge/DryOut). Only the written field is set.
+struct DryOutWrite {
+    std::optional<bool>     enabled;
+    std::optional<uint16_t> minutes;
+};
+
+// Command: `out` was filled. Invalid: out of range (reject the write). Ignored: other attribute.
+WriteResult dryOutWrite(uint16_t attrId, const void *value, DryOutWrite &out);
 
 } // namespace daibee::cluster

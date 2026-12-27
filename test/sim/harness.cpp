@@ -8,6 +8,12 @@
 //     sync              print SYNC and wait for a line on stdin (the test changes the simulator)
 //     checksum:<hex>    print the firmware checksum of the given bytes
 //     listen            from now on print PUBLISHED <setpoint> whenever the backend publishes
+//   Dry-out (bridge/DryOut) wired like the Bridge does it, with a fake clock:
+//     dryout:<min>      enable dry-out with that time; published states feed it, its
+//                       commands are sent after the poll (like the command queue)
+//     clock:<ms>        set the fake clock and run the dry-out's periodic tick
+//     user:k=v,...      a user (HA) command: through the dry-out, then send() (keys as send:)
+//     dryphase          print DRYOUT <phase>
 
 #include <cstdio>
 #include <cstdlib>
@@ -20,6 +26,7 @@
 #define private public // test access to poll()/send()/state_
 #include "ac/S21Aircon.h"
 #undef private
+#include "bridge/DryOut.h"
 
 using namespace daibee;
 
@@ -110,18 +117,57 @@ int main(int argc, char **argv)
         return 1;
     }
 
+    DryOut                   dryOut;
+    bool                     dryOutOn = false;
+    bool                     printPublished = false;
+    uint64_t                 clockMs  = 0;
+    std::optional<AcCommand> pending; // the Bridge's submit(): sent after the current poll
+
+    ac.listener_ = [&](const AcState &st) {
+        if (printPublished) {
+            printf("PUBLISHED %d\n", st.setpoint);
+            fflush(stdout);
+        }
+        if (dryOutOn) {
+            if (auto c = dryOut.onState(st, clockMs)) pending = c;
+        }
+    };
+    auto flush = [&] {
+        if (pending) {
+            ac.send(*pending);
+            pending.reset();
+        }
+    };
+
     for (int i = 2; i < argc; ++i) {
         std::string op = argv[i];
         if (op == "poll" || op.rfind("poll:", 0) == 0) {
             int n = op == "poll" ? 1 : std::stoi(op.substr(5));
-            for (int k = 0; k < n; ++k) ac.poll();
+            for (int k = 0; k < n; ++k) {
+                ac.poll();
+                flush();
+            }
         } else if (op.rfind("send:", 0) == 0) {
             ac.send(parseCommand(op.substr(5)));
         } else if (op == "listen") {
-            ac.listener_ = [](const AcState &st) {
-                printf("PUBLISHED %d\n", st.setpoint);
-                fflush(stdout);
-            };
+            printPublished = true;
+        } else if (op.rfind("dryout:", 0) == 0) {
+            dryOutOn = true;
+            dryOut.setEnabled(true, clockMs);
+            if (!dryOut.setMinutes(static_cast<uint16_t>(std::stoi(op.substr(7))))) {
+                fprintf(stderr, "bad dry-out minutes\n");
+                return 2;
+            }
+            dryOut.setLogger([](const char *msg) { fprintf(stderr, "DryOut: %s\n", msg); });
+        } else if (op.rfind("clock:", 0) == 0) {
+            clockMs = std::stoull(op.substr(6));
+            if (auto c = dryOut.onTick(clockMs)) pending = c;
+            flush();
+        } else if (op.rfind("user:", 0) == 0) {
+            ac.send(dryOut.onUserCommand(parseCommand(op.substr(5))));
+        } else if (op == "dryphase") {
+            printf("DRYOUT %s\n", toString(dryOut.phase()));
+            fflush(stdout);
         } else if (op == "print") {
             printState(ac);
         } else if (op == "sync") {

@@ -48,6 +48,8 @@ DAIBEE_CLUSTER_ID = 0xFC00
 
 TEMPERATURE_UNKNOWN = -32768  # 0x8000
 CPU_LOAD_UNKNOWN = 0xFF
+DRY_OUT_MIN_MINUTES = 10  # firmware: kDryOutMinMinutes / kDryOutMaxMinutes (bridge/DryOut.h)
+DRY_OUT_MAX_MINUTES = 180
 
 
 class FanSpeed(t.enum8):
@@ -130,6 +132,9 @@ class DaiBeeCluster(CustomCluster):
         reset_reason = _attr(0x0024, ResetReason)
         run_hours = _attr(0x0030, t.uint32_t)
         compressor_hours = _attr(0x0031, t.uint32_t)
+        dry_out_enabled = _attr(0x0040, t.Bool)
+        dry_out_minutes = _attr(0x0041, t.uint16_t)
+        dry_out_active = _attr(0x0042, t.Bool)
 
 
 def _temperature(value: int) -> float | None:
@@ -247,6 +252,38 @@ _A = DaiBeeCluster.AttributeDefs
         reporting_config=_CONTROL,
         translation_key="daibee_aircon_connected",
         fallback_name="Aircon connected",
+    )
+    # Dry-out after cooling: after cool/dry (or auto while cooling) the board runs the fan
+    # at low speed for the set time, then switches off and restores the settings.
+    .switch(
+        _A.dry_out_enabled.name,
+        DAIBEE_CLUSTER_ID,
+        entity_type=EntityType.CONFIG,
+        reporting_config=_CONTROL,
+        translation_key="daibee_dry_out",
+        fallback_name="Dry-out after cooling",
+    )
+    .number(
+        _A.dry_out_minutes.name,
+        DAIBEE_CLUSTER_ID,
+        min_value=DRY_OUT_MIN_MINUTES,
+        max_value=DRY_OUT_MAX_MINUTES,
+        step=1,
+        unit="min",
+        mode="box",
+        entity_type=EntityType.CONFIG,
+        reporting_config=_CONTROL,
+        translation_key="daibee_dry_out_time",
+        fallback_name="Dry-out time",
+    )
+    .binary_sensor(
+        _A.dry_out_active.name,
+        DAIBEE_CLUSTER_ID,
+        device_class=BinarySensorDeviceClass.RUNNING,
+        entity_type=EntityType.STANDARD,
+        reporting_config=_CONTROL,
+        translation_key="daibee_dry_out_active",
+        fallback_name="Dry-out active",
     )
     # Running hours, kept on the board across restarts. For a filter cleaning reminder:
     # automate on "Running hours" and press "Reset running hours" after cleaning.

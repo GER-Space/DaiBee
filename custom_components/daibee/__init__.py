@@ -2,7 +2,8 @@
 
 This integration has no entities of its own. It
   * registers the DaiBee ZHA quirk (quirk.py), which adds fan speed, swing,
-    powerful, econo and extra sensors to DaiBee devices in ZHA, and
+    powerful, econo, dry-out after cooling and extra sensors to DaiBee devices
+    in ZHA, and
   * copies the DaiBee firmware that comes with each release into ZHA's OTA
     folder, so ZHA can offer it as an update.
 
