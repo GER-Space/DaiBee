@@ -18,11 +18,14 @@ from homeassistant.helpers import device_registry as dr, issue_registry as ir
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components import daibee
+from custom_components.daibee import ota as daibee_ota
 from custom_components.daibee.const import (
     CONF_COPY_FIRMWARE,
     CONF_OTA_FOLDER,
+    CONF_REGISTER_OTA,
     DOMAIN,
     ISSUE_FIRMWARE_READY,
+    ISSUE_OTA_UNAVAILABLE,
     ISSUE_QUIRK_NOT_APPLIED,
     ISSUE_QUIRK_UNAVAILABLE,
 )
@@ -86,12 +89,14 @@ def ota_folder(hass: HomeAssistant, tmp_path):
     return folder
 
 
-async def setup_daibee(hass: HomeAssistant, ota_folder: Path, copy: bool = True) -> MockConfigEntry:
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        title="DaiBee",
-        options={CONF_COPY_FIRMWARE: copy, CONF_OTA_FOLDER: str(ota_folder)},
-    )
+async def setup_daibee(
+    hass: HomeAssistant, ota_folder: Path, copy: bool = True, register: bool | None = False
+) -> MockConfigEntry:
+    """register=None: an entry from before the option existed (default applies)."""
+    options = {CONF_COPY_FIRMWARE: copy, CONF_OTA_FOLDER: str(ota_folder)}
+    if register is not None:
+        options[CONF_REGISTER_OTA] = register
+    entry = MockConfigEntry(domain=DOMAIN, title="DaiBee", options=options)
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
@@ -117,7 +122,7 @@ async def test_config_flow_single_entry(hass: HomeAssistant, bundled):
     assert result["type"] is FlowResultType.FORM
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["options"] == {CONF_COPY_FIRMWARE: True, CONF_OTA_FOLDER: "zigbee_ota"}
+    assert result["options"] == {CONF_REGISTER_OTA: True, CONF_COPY_FIRMWARE: False, CONF_OTA_FOLDER: "zigbee_ota"}
     await hass.async_block_till_done()
 
     result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
@@ -133,11 +138,12 @@ async def test_options_flow_changes_folder(hass: HomeAssistant, bundled, tmp_pat
     result = await hass.config_entries.options.async_init(entry.entry_id)
     assert result["type"] is FlowResultType.FORM
     result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {CONF_COPY_FIRMWARE: True, CONF_OTA_FOLDER: "  "}
+        result["flow_id"], {CONF_REGISTER_OTA: False, CONF_COPY_FIRMWARE: True, CONF_OTA_FOLDER: "  "}
     )
     assert result["errors"] == {CONF_OTA_FOLDER: "folder_required"}
     result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {CONF_COPY_FIRMWARE: True, CONF_OTA_FOLDER: str(tmp_path / "second")}
+        result["flow_id"],
+        {CONF_REGISTER_OTA: False, CONF_COPY_FIRMWARE: True, CONF_OTA_FOLDER: str(tmp_path / "second")},
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
@@ -280,3 +286,123 @@ async def test_unload_removes_issues(hass: HomeAssistant, bundled, ota_folder):
     assert await hass.config_entries.async_unload(entry.entry_id)
     assert issue(hass, ISSUE_QUIRK_NOT_APPLIED) is None
     assert issue(hass, ISSUE_FIRMWARE_READY) is None
+
+
+async def test_options_flow_folder_only_needed_for_copy(hass: HomeAssistant, bundled, tmp_path):
+    entry = await setup_daibee(hass, tmp_path / "first", copy=False)
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_REGISTER_OTA: True, CONF_COPY_FIRMWARE: False, CONF_OTA_FOLDER: ""}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options == {CONF_REGISTER_OTA: True, CONF_COPY_FIRMWARE: False, CONF_OTA_FOLDER: "zigbee_ota"}
+    await hass.async_block_till_done()
+
+
+# --- firmware in ZHA's OTA manager (no YAML) -----------------------------------------------
+
+
+def ota_manager():
+    """A real zigpy OTA manager without its default (internet) providers."""
+    import zigpy.config
+    import zigpy.ota
+
+    manager = zigpy.ota.OTA(zigpy.config.SCHEMA_OTA({}), MagicMock())
+    manager._providers.clear()
+    return manager
+
+
+@pytest.fixture
+def zha_ota(monkeypatch):
+    """ZHA's current OTA manager; replace it (zha_ota.current = ...) to simulate a ZHA reload."""
+    state = SimpleNamespace(current=ota_manager())
+    monkeypatch.setattr(daibee_ota, "zha_ota_manager", lambda hass: state.current)
+    return state
+
+
+def daibee_providers(manager, folder):
+    return [p for p in manager._providers if daibee_ota.is_daibee_provider(p, folder)]
+
+
+async def test_provider_added_when_zha_is_running(hass: HomeAssistant, bundled, ota_folder, zha_ota):
+    add_zha_entry(hass)
+    write_ota(bundled / "daibee-0.2.0.zigbee")
+    with patch.object(daibee, "zha_devices", return_value=[]):
+        entry = await setup_daibee(hass, ota_folder, copy=False, register=None)  # default: on
+    assert len(daibee_providers(zha_ota.current, bundled)) == 1
+    assert issue(hass, ISSUE_OTA_UNAVAILABLE) is None
+    assert issue(hass, ISSUE_FIRMWARE_READY) is None
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    assert daibee_providers(zha_ota.current, bundled) == []
+
+
+async def test_provider_added_when_zha_loads_later_and_after_reload(
+    hass: HomeAssistant, bundled, ota_folder, zha_ota
+):
+    zha = add_zha_entry(hass, ConfigEntryState.NOT_LOADED)
+    with patch.object(daibee, "zha_devices", return_value=[]):
+        await setup_daibee(hass, ota_folder, copy=False, register=True)
+        assert daibee_providers(zha_ota.current, bundled) == []  # no ZHA yet
+
+        zha.mock_state(hass, ConfigEntryState.LOADED)
+        await hass.async_block_till_done()
+        first = zha_ota.current
+        assert len(daibee_providers(first, bundled)) == 1
+
+        zha.mock_state(hass, ConfigEntryState.LOADED)  # state event again: no duplicate
+        await hass.async_block_till_done()
+        assert len(daibee_providers(first, bundled)) == 1
+
+        # A ZHA reload creates a new OTA manager, which needs the provider again.
+        zha.mock_state(hass, ConfigEntryState.NOT_LOADED)
+        zha_ota.current = ota_manager()
+        zha.mock_state(hass, ConfigEntryState.LOADED)
+        await hass.async_block_till_done()
+    assert len(daibee_providers(zha_ota.current, bundled)) == 1
+
+
+async def test_registered_provider_needs_no_reload_for_copied_firmware(
+    hass: HomeAssistant, bundled, ota_folder, zha_ota
+):
+    add_zha_entry(hass)
+    write_ota(bundled / "daibee-0.2.0.zigbee")
+    with patch.object(daibee, "zha_devices", return_value=[]):
+        await setup_daibee(hass, ota_folder, copy=True, register=True)
+    assert (ota_folder / "daibee-0.2.0.zigbee").is_file()  # copy still made
+    assert issue(hass, ISSUE_FIRMWARE_READY) is None       # but ZHA reads the bundled folder
+
+
+async def test_register_disabled(hass: HomeAssistant, bundled, ota_folder, zha_ota):
+    add_zha_entry(hass)
+    with patch.object(daibee, "zha_devices", return_value=[]):
+        await setup_daibee(hass, ota_folder, copy=False, register=False)
+    assert zha_ota.current._providers == []
+    assert issue(hass, ISSUE_OTA_UNAVAILABLE) is None
+
+
+async def test_ota_unavailable_issue(hass: HomeAssistant, bundled, ota_folder, monkeypatch):
+    zha = add_zha_entry(hass)
+    error = daibee_ota.OtaUnavailable("OTA updates are switched off in ZHA's configuration")
+    monkeypatch.setattr(daibee_ota, "zha_ota_manager", MagicMock(side_effect=error))
+    with patch.object(daibee, "zha_devices", return_value=[]):
+        await setup_daibee(hass, ota_folder, copy=False, register=True)
+        found = issue(hass, ISSUE_OTA_UNAVAILABLE)
+        assert found is not None
+        assert "switched off" in found.translation_placeholders["error"]
+
+        manager = ota_manager()
+        monkeypatch.setattr(daibee_ota, "zha_ota_manager", lambda hass: manager)
+        zha.mock_state(hass, ConfigEntryState.LOADED)  # e.g. after fixing the config and reloading ZHA
+        await hass.async_block_till_done()
+    assert issue(hass, ISSUE_OTA_UNAVAILABLE) is None
+    assert len(daibee_providers(manager, bundled)) == 1
+
+
+async def test_zha_ota_manager_reads_gateway(hass: HomeAssistant):
+    gateway = SimpleNamespace(application_controller=SimpleNamespace(ota="the manager"))
+    with patch("homeassistant.components.zha.helpers.get_zha_gateway", return_value=gateway):
+        assert daibee_ota.zha_ota_manager(hass) == "the manager"
+    with patch("homeassistant.components.zha.helpers.get_zha_gateway", side_effect=ValueError("no gateway")):
+        with pytest.raises(daibee_ota.OtaUnavailable, match="no gateway"):
+            daibee_ota.zha_ota_manager(hass)

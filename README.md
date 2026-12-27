@@ -20,7 +20,7 @@ Status of this version:
 | S21 link layer (UART 2400 8E2, framing, checksum escape, ACK/NAK) | done, tested on hardware against `tools/s21sim.py` and Faikout's simulator (USB-TTL adapter, level shifter) |
 | S21 codec: power/mode/setpoint/fan, swing, powerful, econo, room/outdoor/coil temp, compressor | done, unit tested; tested against `tools/s21sim.py` and Faikout's simulator (all polled queries answered and decoded; `RG` is unknown there and dropped after 3 NAKs as designed); **not yet tried on a real Daikin unit** |
 | DaiBee cluster 0xFC00 + ZHA quirk (fan speeds, swing, powerful, econo, sensors) | done, tested in Home Assistant with the simulator (both directions, reporting after Reconfigure); quirk tests against zha 0.0.80, 1.4.1 and 2.5.2 |
-| Home Assistant integration (HACS): registers the quirk, delivers firmware to ZHA's OTA folder | done, installed via HACS and used for the 0.2.0 OTA update in Home Assistant; tests with the HA test harness (HA 2026.2) |
+| Home Assistant integration (HACS): registers the quirk, offers the firmware in ZHA (no YAML) | done, installed via HACS and used for the 0.2.0 OTA update in Home Assistant; tests with the HA test harness (HA 2026.2) |
 | Release builds in GitHub Actions (firmware, OTA file, HACS zip) | done, releases 0.2.0 and 0.2.1 |
 
 Built and tested to compile with **ESP-IDF v5.5.6** and **esp-zigbee-lib 2.1.1**.
@@ -147,16 +147,24 @@ ZHA. It never reloads ZHA by itself. When ZHA has to be reloaded, it shows a
 - **Reload ZHA for DaiBee**: ZHA loaded DaiBee devices before the quirk was
   registered. Reload ZHA (Devices & services -> Zigbee Home Automation -> three
   dots -> Reload) or restart Home Assistant.
-- **New DaiBee firmware ready**: new firmware was copied to the OTA folder while
-  ZHA was running. Reload ZHA to offer it now (otherwise ZHA reads the folder
-  again within a day).
+- **New DaiBee firmware ready**: only with the optional firmware copy for a
+  YAML provider (see below): new firmware was copied while ZHA was running.
+  Reload ZHA to offer it now (otherwise ZHA reads the folder again within a day).
+- **DaiBee firmware updates not offered in ZHA**: the integration could not add
+  its firmware to ZHA's update sources (the repair says why, e.g. OTA switched
+  off in ZHA's configuration). Use the YAML method below as a workaround.
 
-Both repairs disappear on their own once ZHA has been reloaded. If the
+The first two disappear on their own once ZHA has been reloaded. If the
 entities still do not appear after a reload, remove the device in ZHA and pair
 it again, so ZHA sets up reporting for the new attributes.
 
-Options (Devices & services -> DaiBee -> Configure): copy firmware on/off and
-the OTA folder (default `zigbee_ota` in the config directory).
+Options (Devices & services -> DaiBee -> Configure):
+
+- **Offer DaiBee firmware updates in ZHA** (default on): see
+  [OTA updates via ZHA](#ota-updates-via-zha). No `configuration.yaml` change.
+- **Also copy the firmware to a folder** (default off) and the folder (default
+  `zigbee_ota` in the config directory): only for a ZHA OTA provider you set up
+  in YAML yourself.
 
 Requires Home Assistant 2025.3 or newer. The integration icon shows from 2026.3.
 
@@ -320,8 +328,25 @@ Manufacturer-specific, manufacturer code `0x131B`, endpoint 1. Defined in
 
 ## OTA updates via ZHA
 
-Once, in `configuration.yaml` on the Home Assistant that the unit is paired to
-(ZHA only offers files from a local folder when it is configured like this):
+**With the integration** nothing has to be configured. Each DaiBee release in
+HACS contains the matching firmware, and the integration adds its firmware
+folder (`custom_components/daibee/firmware`) to ZHA's update sources while Home
+Assistant runs, for DaiBee devices only (manufacturer code `0x131B`). It does
+that again whenever ZHA is reloaded. After updating DaiBee in HACS and
+restarting Home Assistant, the new firmware is offered: DaiBee asks for updates
+5 minutes after boot and then daily, and the update shows up on the device
+page in ZHA. Click install.
+
+ZHA itself only takes extra update sources from `configuration.yaml`, read at
+start. zigpy has no public way to add one at runtime, so the integration adds
+it to zigpy's provider list directly. If a future zigpy version changes that,
+the integration shows the repair **DaiBee firmware updates not offered in ZHA**
+and the YAML method below still works. Firmware updates also stay off if you
+switched OTA off in ZHA's `zigpy_config`.
+
+**Without the integration** (or as the workaround): once, in
+`configuration.yaml` on the Home Assistant that the unit is paired to, then
+restart Home Assistant:
 
 ```yaml
 zha:
@@ -333,17 +358,17 @@ zha:
           warning: I understand I can *destroy* my devices by enabling OTA updates from files. Some OTA updates can be mistakenly applied to the wrong device, breaking it. I am consciously using this at my own risk.
 ```
 
-**With the integration**: each DaiBee release in HACS contains the matching
-firmware. After updating DaiBee in HACS and restarting Home Assistant, the
-integration copies it to `/config/zigbee_ota` (and removes older DaiBee files
-there). DaiBee asks for updates 5 minutes after boot and then daily; the update
-shows up on the device page in ZHA. Click install.
+With the integration, switch on **Also copy the firmware to a folder** in its
+options to fill `/config/zigbee_ota` with each release (older DaiBee files are
+removed). Without it, copy the `.zigbee` file from the release there yourself.
 
 **Manually** (own builds):
 
 1. `idf.py menuconfig` -> DaiBee -> Zigbee -> raise **OTA file version**.
 2. `idf.py build && tools/make_ota.sh`
-3. Copy `build/ota/*.zigbee` to `/config/zigbee_ota` and reload ZHA.
+3. Copy `build/ota/*.zigbee` to `/config/custom_components/daibee/firmware`
+   (with the integration; the next DaiBee update in HACS replaces it) or to your
+   YAML OTA folder, and reload ZHA.
 4. Install the update from the device page.
 
 Release builds use OTA file version `0x00MMmmpp` for version MM.mm.pp. A manual

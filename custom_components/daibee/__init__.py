@@ -3,13 +3,16 @@
 This integration has no entities of its own. It
   * registers the DaiBee ZHA quirk (quirk.py), which adds fan speed, swing,
     powerful, econo, dry-out after cooling and extra sensors to DaiBee devices
-    in ZHA, and
-  * copies the DaiBee firmware that comes with each release into ZHA's OTA
-    folder, so ZHA can offer it as an update.
+    in ZHA,
+  * makes ZHA offer the DaiBee firmware that comes with each release as an
+    update: it adds its firmware folder to ZHA's OTA providers at runtime
+    (ota.py), so no configuration.yaml change is needed, and
+  * optionally copies the firmware into a folder, for a provider configured in
+    YAML instead.
 
 It never reloads ZHA itself. When ZHA has to be reloaded (DaiBee devices were
-loaded before the quirk was registered, or new firmware was copied while ZHA was
-running), it raises a repair issue and the user reloads ZHA.
+loaded before the quirk was registered, or new firmware was copied for a YAML
+provider while ZHA was running), it raises a repair issue and the user reloads ZHA.
 """
 
 from __future__ import annotations
@@ -27,15 +30,19 @@ from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr, issue_registry as ir
 
+from . import ota
 from .const import (
     CLUSTER_ID,
     CONF_COPY_FIRMWARE,
     CONF_OTA_FOLDER,
+    CONF_REGISTER_OTA,
     DEFAULT_COPY_FIRMWARE,
     DEFAULT_OTA_FOLDER,
+    DEFAULT_REGISTER_OTA,
     DOMAIN,
     FIRMWARE_GLOB,
     ISSUE_FIRMWARE_READY,
+    ISSUE_OTA_UNAVAILABLE,
     ISSUE_QUIRK_NOT_APPLIED,
     ISSUE_QUIRK_UNAVAILABLE,
     MANUFACTURER,
@@ -54,6 +61,11 @@ class DaiBeeRuntime:
     """State of a loaded DaiBee config entry."""
 
     quirk_error: str | None = None
+    register_ota: bool = True
+    # The provider added to ZHA's OTA manager, and that manager (a ZHA reload makes a new one).
+    ota_provider: Any = None
+    ota_manager: Any = None
+    ota_error: str | None = None
     ota_folder: Path | None = None
     # Firmware files copied while ZHA was running; cleared when ZHA (re)loads.
     firmware_pending: list[str] = field(default_factory=list)
@@ -82,6 +94,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: DaiBeeConfigEntry) -> bo
     else:
         ir.async_delete_issue(hass, DOMAIN, ISSUE_QUIRK_UNAVAILABLE)
 
+    runtime.register_ota = entry.options.get(CONF_REGISTER_OTA, DEFAULT_REGISTER_OTA)
     if entry.options.get(CONF_COPY_FIRMWARE, DEFAULT_COPY_FIRMWARE):
         runtime.ota_folder = Path(hass.config.path(entry.options.get(CONF_OTA_FOLDER, DEFAULT_OTA_FOLDER)))
         try:
@@ -100,11 +113,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: DaiBeeConfigEntry) -> bo
     def _zha_state_changed() -> None:
         if zha_loaded(hass):
             runtime.firmware_pending = []  # a fresh ZHA reads the OTA folder again
+            sync_ota_provider(hass, entry)
             update_issues(hass, entry)
 
     for zha_entry in hass.config_entries.async_entries(ZHA_DOMAIN):
         entry.async_on_unload(zha_entry.async_on_state_change(_zha_state_changed))
 
+    sync_ota_provider(hass, entry)
     update_issues(hass, entry)
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))
     return True
@@ -112,7 +127,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: DaiBeeConfigEntry) -> bo
 
 async def async_unload_entry(hass: HomeAssistant, entry: DaiBeeConfigEntry) -> bool:
     """Unload DaiBee. The quirk stays registered until Home Assistant restarts."""
-    for issue in (ISSUE_QUIRK_NOT_APPLIED, ISSUE_FIRMWARE_READY, ISSUE_QUIRK_UNAVAILABLE):
+    runtime = entry.runtime_data
+    if runtime.ota_provider is not None:
+        ota.remove_provider(runtime.ota_manager, runtime.ota_provider)
+        runtime.ota_provider = runtime.ota_manager = None
+    for issue in (ISSUE_QUIRK_NOT_APPLIED, ISSUE_FIRMWARE_READY, ISSUE_QUIRK_UNAVAILABLE, ISSUE_OTA_UNAVAILABLE):
         ir.async_delete_issue(hass, DOMAIN, issue)
     return True
 
@@ -197,7 +216,22 @@ def update_issues(hass: HomeAssistant, entry: DaiBeeConfigEntry) -> None:
     else:
         ir.async_delete_issue(hass, DOMAIN, ISSUE_QUIRK_NOT_APPLIED)
 
-    if runtime.firmware_pending:
+    if runtime.ota_error:
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            ISSUE_OTA_UNAVAILABLE,
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=ISSUE_OTA_UNAVAILABLE,
+            translation_placeholders={"error": runtime.ota_error},
+        )
+    else:
+        ir.async_delete_issue(hass, DOMAIN, ISSUE_OTA_UNAVAILABLE)
+
+    # A copy for a YAML provider needs a ZHA reload; the registered provider reads the
+    # bundled folder itself, so it doesn't.
+    if runtime.firmware_pending and runtime.ota_provider is None:
         ir.async_create_issue(
             hass,
             DOMAIN,
@@ -215,6 +249,26 @@ def update_issues(hass: HomeAssistant, entry: DaiBeeConfigEntry) -> None:
 
 
 # --- firmware -------------------------------------------------------------------------
+
+
+@callback
+def sync_ota_provider(hass: HomeAssistant, entry: DaiBeeConfigEntry) -> None:
+    """Add the bundled firmware folder to the running ZHA's OTA providers (once per ZHA load)."""
+    runtime = entry.runtime_data
+    if not runtime.register_ota or not zha_loaded(hass):
+        return
+    try:
+        manager = ota.zha_ota_manager(hass)
+        if runtime.ota_provider is not None and manager is runtime.ota_manager:
+            return  # this ZHA has it already
+        runtime.ota_provider = ota.add_provider(manager, FIRMWARE_DIR)
+        runtime.ota_manager = manager
+        runtime.ota_error = None
+        _LOGGER.info("ZHA offers DaiBee firmware updates from %s", FIRMWARE_DIR)
+    except ota.OtaUnavailable as err:
+        runtime.ota_provider = runtime.ota_manager = None
+        runtime.ota_error = str(err)
+        _LOGGER.warning("DaiBee firmware updates not offered in ZHA: %s", err)
 
 
 def _sha1(path: Path) -> str:

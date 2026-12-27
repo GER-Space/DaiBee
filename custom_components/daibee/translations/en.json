@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "DaiBee",
-        "description": "Adds the DaiBee quirk to ZHA (fan speed, swing, powerful, econo, dry-out after cooling and extra sensors for DaiBee devices) and copies DaiBee firmware updates into ZHA's OTA folder."
+        "description": "Adds the DaiBee quirk to ZHA (fan speed, swing, powerful, econo, dry-out after cooling and extra sensors for DaiBee devices) and makes ZHA offer the DaiBee firmware that comes with each release as an update. No configuration.yaml changes needed."
       }
     },
     "abort": {
@@ -15,17 +15,19 @@
       "init": {
         "title": "DaiBee options",
         "data": {
-          "copy_firmware": "Copy firmware updates to the OTA folder",
-          "ota_folder": "OTA folder"
+          "register_ota_provider": "Offer DaiBee firmware updates in ZHA",
+          "copy_firmware": "Also copy the firmware to a folder",
+          "ota_folder": "Folder for the copy"
         },
         "data_description": {
-          "copy_firmware": "Each DaiBee release contains the firmware for the devices. It is copied into the OTA folder so ZHA can offer it as an update.",
-          "ota_folder": "Folder that ZHA uses as an \"advanced\" OTA provider, relative to the config directory or absolute. See the DaiBee README for the ZHA configuration."
+          "register_ota_provider": "Adds the firmware that comes with the integration to ZHA's update sources while Home Assistant runs, for DaiBee devices only. Nothing to add to configuration.yaml.",
+          "copy_firmware": "Only needed if you set up an \"advanced\" OTA provider for ZHA in configuration.yaml yourself (see the DaiBee README).",
+          "ota_folder": "Relative to the config directory or absolute."
         }
       }
     },
     "error": {
-      "folder_required": "Enter a folder."
+      "folder_required": "Enter a folder for the copy."
     }
   },
   "issues": {
@@ -35,11 +37,15 @@
     },
     "firmware_ready": {
       "title": "New DaiBee firmware ready",
-      "description": "{files} was copied to {folder} while ZHA was running. ZHA reads the OTA folder at most once a day. Reload ZHA to offer the update now (Settings > Devices & services > Zigbee Home Automation > three dots > Reload). ZHA must use {folder} as an OTA provider, see the DaiBee README."
+      "description": "{files} was copied to {folder} while ZHA was running. ZHA reads the OTA folder at most once a day. Reload ZHA to offer the update now (Settings > Devices & services > Zigbee Home Automation > three dots > Reload). This copy is only used if {folder} is set up as an OTA provider in configuration.yaml, see the DaiBee README."
     },
     "quirk_unavailable": {
       "title": "DaiBee quirk could not be loaded",
       "description": "The DaiBee quirk needs the Zigbee Home Automation (ZHA) integration and its libraries. Error: {error}"
+    },
+    "ota_unavailable": {
+      "title": "DaiBee firmware updates not offered in ZHA",
+      "description": "DaiBee could not add its firmware to ZHA's update sources: {error}. Firmware updates for DaiBee devices are not offered until this is fixed. As a workaround, switch on \"Also copy the firmware to a folder\" in the DaiBee options and set up that folder as an OTA provider in configuration.yaml (see the DaiBee README)."
     }
   }
 }
