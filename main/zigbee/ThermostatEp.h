@@ -30,9 +30,13 @@ public:
     // hand the work to the Zigbee task queue, do not set attributes from here.
     using RunHoursSink = std::function<void(const cluster::RunHoursWrite &)>;
 
+    // Write to dry_out_enabled / dry_out_minutes (validated). Same rules as RunHoursSink.
+    using DryOutSink = std::function<void(const cluster::DryOutWrite &)>;
+
     explicit ThermostatEp(CommandSink sink) : sink_(std::move(sink)) {}
 
     void setRunHoursSink(RunHoursSink sink) { runHoursSink_ = std::move(sink); }
+    void setDryOutSink(DryOutSink sink) { dryOutSink_ = std::move(sink); }
 
     // Build the endpoint descriptor (clusters + attributes).
     ezb_af_ep_desc_t createEndpoint();
@@ -57,6 +61,9 @@ public:
     // Running-hours counters into the DaiBee cluster. Zigbee task only.
     void publishRunHours(uint32_t unitHours, uint32_t compressorHours);
 
+    // Dry-out settings and state into the DaiBee cluster. Zigbee task only.
+    void publishDryOut(bool enabled, uint16_t minutes, bool active);
+
 private:
     void setAttr(uint16_t cluster, uint16_t attr, void *value, uint16_t manufCode = EZB_ZCL_STD_MANUF_CODE);
     void addDaiBeeCluster(ezb_af_ep_desc_t ep);
@@ -66,6 +73,7 @@ private:
 
     CommandSink  sink_;
     RunHoursSink runHoursSink_;
+    DryOutSink   dryOutSink_;
     AcState      last_;          // last state published, used for mode-dependent mapping
     ZclSetpoints seenSetpoints_{last_.setpoint, last_.setpoint}; // last published or accepted setpoints
     bool        publishing_ = false;

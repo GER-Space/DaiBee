@@ -2,6 +2,8 @@
 
 #include <cstring>
 
+#include "bridge/DryOut.h"
+
 namespace daibee::cluster {
 
 static uint8_t toFanSpeed(AcFan f)
@@ -136,6 +138,27 @@ WriteResult fromWrite(uint16_t attrId, const void *value, AcCommand &cmd)
     default:
         return WriteResult::Ignored;
     }
+}
+
+WriteResult dryOutWrite(uint16_t attrId, const void *value, DryOutWrite &out)
+{
+    if (attrId != attr::DryOutEnabled && attrId != attr::DryOutMinutes) {
+        return WriteResult::Ignored;
+    }
+    if (!value) {
+        return WriteResult::Invalid;
+    }
+    if (attrId == attr::DryOutEnabled) {
+        const uint8_t v = *static_cast<const uint8_t *>(value);
+        if (v > 1) return WriteResult::Invalid;
+        out.enabled = v == 1;
+        return WriteResult::Command;
+    }
+    uint16_t minutes;
+    std::memcpy(&minutes, value, sizeof(minutes)); // ZCL buffer, maybe unaligned
+    if (!validDryOutMinutes(minutes)) return WriteResult::Invalid;
+    out.minutes = minutes;
+    return WriteResult::Command;
 }
 
 } // namespace daibee::cluster

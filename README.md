@@ -37,11 +37,14 @@ main/
   ac/S21Link.*           UART + S21 framing
   ac/S21Aircon.*         S21 backend; S21Codec namespace = port target
   bridge/Bridge.*        aircon events -> Zigbee task, ZCL writes -> aircon queue
+  bridge/DryOut.*        dry-out after cooling (plain C++, host tested)
   zigbee/ZbDevice.*      stack start, commissioning, signal and ZCL callbacks
   zigbee/ThermostatEp.*  endpoint 1, mapping AcState <-> ZCL attributes
   zigbee/DaiBeeCluster.* DaiBee cluster 0xFC00: attribute ids and mapping
   zigbee/OtaClient.*     Zigbee OTA client
   util/ResetButton.*     long press -> factory reset
+  util/RunHours.*        running-hours counters in NVS
+  util/DryOutStore.*     dry-out settings and running dry-out in NVS
 custom_components/daibee/  Home Assistant integration (HACS)
   quirk.py               ZHA quirk: entities for the DaiBee cluster
   firmware/              OTA file of the release (filled by the release build)
@@ -50,7 +53,8 @@ tools/make_ota.sh        build the .zigbee OTA file for ZHA
 tools/ci_build.sh        release build: firmware X.Y.Z, OTA file, full image
 tools/package_release.py daibee.zip for HACS from the release build
 tools/s21sim.py          S21 indoor unit simulator (Python + pyserial, Windows or Linux)
-test/run_tests.sh        host unit tests: S21 codec, DaiBee cluster mapping (g++ only)
+tools/s21sniff.py        listen to / query a real S21 port with a USB-TTL adapter
+test/run_tests.sh        host unit tests: S21 codec, DaiBee cluster mapping, dry-out (g++ only)
 test/run_quirk_tests.sh  tests for quirk.py (pip install zha zha-quirks pytest pytest-asyncio)
 test/run_ha_tests.sh     tests for the integration (pytest-homeassistant-custom-component)
 test/run_sim_tests.sh    firmware S21 code against the simulator over a pseudo-terminal (Linux/WSL)
@@ -187,6 +191,9 @@ Entities on the DaiBee device page:
 | Reset running hours | button (config) | sets Running hours to 0, e.g. after cleaning the filter |
 | Compressor hours | sensor (diagnostic) | hours the compressor ran, kept by the board |
 | Reset compressor hours | button (config) | sets Compressor hours to 0 |
+| Dry-out after cooling | switch (config) | on/off, default off, kept by the board |
+| Dry-out time | number (config) | 10 .. 180 min, default 60, kept by the board |
+| Dry-out active | binary sensor | the board runs a dry-out right now |
 | Aircon connected | binary sensor (diagnostic) | S21 link answers |
 | Free memory | sensor (diagnostic) | bytes of free heap on the board |
 | Lowest free memory | sensor (diagnostic) | lowest free heap since the last restart |
@@ -206,9 +213,51 @@ so before that HA only saw changes made from HA). After updating a device from
 The quirk works with both quirk layouts (`zhaquirks.builder` in current Home
 Assistant, `zigpy.quirks.v2` in older versions).
 
-After updating to 0.3.0 (running hours, board diagnostics), click
-**Reconfigure** on the device page once more so ZHA sets up reporting for the
-new attributes.
+After updating to 0.3.0 (running hours, board diagnostics) or 0.4.0 (dry-out
+after cooling), click **Reconfigure** on the device page once more so ZHA sets
+up reporting for the new attributes.
+
+### Dry-out after cooling
+
+Cooling leaves the indoor coil and the drain pan wet; if the unit just stops,
+they stay wet and mould grows. With **Dry-out after cooling** switched on
+(firmware 0.4.0 and newer), the board runs the fan for a while after cooling:
+
+1. The unit goes from on to off after **cool** or **dry**, or **auto** while the
+   compressor was cooling, and it cooled for at least **5 minutes**. The board
+   sees this in the polled state, so switching off with the IR remote, the
+   unit's off timer or HA all count.
+2. The board switches the unit back on in **fan only** at **low** speed
+   ("Dry-out active" turns on).
+3. After **Dry-out time** (default 60 min) it switches the unit off and puts
+   back the **mode, setpoint and fan speed** from before, so the next start
+   doesn't come up in fan only.
+
+Rules:
+
+- **Any change during the dry-out cancels it**, from the remote or from HA:
+  power, mode, setpoint, fan speed, swing, powerful or econo. Whatever you set
+  is left as it is.
+- **Off means off.** Switching off during the dry-out (remote, off timer or HA)
+  keeps the unit off, puts back the settings, and never starts a new dry-out.
+- Switching the feature off during a dry-out ends it at once (off + settings
+  back).
+- **No answer from the aircon, no trigger.** A switch-off the board only finds
+  out about after the S21 link was down doesn't start a dry-out. A dry-out
+  that is running when the link drops ends when the link is back (at once, if
+  the time ran out meanwhile).
+- **Restart or power cut:** the board keeps the running dry-out (settings to
+  put back, remaining time rounded up to 5 minutes) in flash. After a restart
+  it continues for the remaining time if the unit is still in fan only. If the
+  unit is off but still set to fan only (Daikin units can come back like that
+  after a power cut), the board puts the settings back and leaves it off. If
+  anything else is set, it drops the dry-out.
+- If the unit doesn't show fan only within a minute, the dry-out is dropped;
+  if it keeps running after "off", the board sends "off" up to 3 times, 30 s
+  apart.
+
+During a dry-out the climate entity and the Mode select show **Fan only**;
+that is the unit's real state.
 
 ### Running hours and filter cleaning reminder
 
@@ -273,6 +322,9 @@ Manufacturer-specific, manufacturer code `0x131B`, endpoint 1. Defined in
 | 0x0024 | reset_reason | enum8 | R, report | 0 unknown, 1 power on, 2 external, 3 software, 4 crash, 5 watchdog, 6 brownout, 7 other |
 | 0x0030 | run_hours | uint32 | R/W, report | hours the unit was on; write to set (0 = reset), kept in NVS |
 | 0x0031 | compressor_hours | uint32 | R/W, report | hours the compressor ran; write to set, kept in NVS |
+| 0x0040 | dry_out_enabled | bool | R/W, report | dry-out after cooling on/off, kept in NVS |
+| 0x0041 | dry_out_minutes | uint16 | R/W, report | dry-out time 10 .. 180 min (others: INVALID_VALUE), kept in NVS |
+| 0x0042 | dry_out_active | bool | R, report | a dry-out is running |
 
 ## OTA updates via ZHA
 

@@ -8,6 +8,7 @@
 #include "freertos/task.h"
 #include "sdkconfig.h"
 
+#include "bridge/DryOut.h"
 #include "zigbee/DaiBeeCluster.h"
 #include "zigbee/ThermostatSetpoints.h"
 #include "zigbee/ZbDevice.h"
@@ -223,10 +224,12 @@ static ezb_zcl_status_t daibeeCheckValue(uint16_t attrId, uint8_t ep, void *valu
     if (ep != ThermostatEp::kEndpoint) {
         return EZB_ZCL_STATUS_SUCCESS;
     }
-    AcCommand ignored;
-    return cluster::fromWrite(attrId, value, ignored) == cluster::WriteResult::Invalid
-               ? ezb_zcl_status_t(EZB_ZCL_STATUS_INVALID_VALUE)
-               : ezb_zcl_status_t(EZB_ZCL_STATUS_SUCCESS);
+    // Runs before the stack stores the value, so rejecting here really rejects the write.
+    AcCommand           ignored;
+    cluster::DryOutWrite ignoredDryOut;
+    const bool invalid = cluster::fromWrite(attrId, value, ignored) == cluster::WriteResult::Invalid ||
+                         cluster::dryOutWrite(attrId, value, ignoredDryOut) == cluster::WriteResult::Invalid;
+    return invalid ? ezb_zcl_status_t(EZB_ZCL_STATUS_INVALID_VALUE) : ezb_zcl_status_t(EZB_ZCL_STATUS_SUCCESS);
 }
 
 static void daibeeWriteAttr(uint8_t ep, uint16_t attrId, void *newValue, uint16_t /*manufCode*/)
@@ -302,6 +305,8 @@ void ThermostatEp::addDaiBeeCluster(ezb_af_ep_desc_t ep)
 
     cluster::Values v = cluster::toValues(last_);
     const uint32_t  zero32      = 0;
+    const uint8_t   zero8       = 0;
+    const uint16_t  dryMinutes  = kDryOutDefaultMinutes;
     const uint8_t   cpuUnknown  = cluster::kCpuLoadUnknown;
     const uint8_t   resetReason = static_cast<uint8_t>(cluster::ResetReason::Unknown);
     struct {
@@ -326,6 +331,9 @@ void ThermostatEp::addDaiBeeCluster(ezb_af_ep_desc_t ep)
         {cluster::attr::ResetReasonAttr, EZB_ZCL_ATTR_TYPE_ENUM8, ro, &resetReason},
         {cluster::attr::RunHours, EZB_ZCL_ATTR_TYPE_UINT32, rw, &zero32},
         {cluster::attr::CompressorHours, EZB_ZCL_ATTR_TYPE_UINT32, rw, &zero32},
+        {cluster::attr::DryOutEnabled, EZB_ZCL_ATTR_TYPE_BOOL, rw, &zero8},
+        {cluster::attr::DryOutMinutes, EZB_ZCL_ATTR_TYPE_UINT16, rw, &dryMinutes},
+        {cluster::attr::DryOutActive, EZB_ZCL_ATTR_TYPE_BOOL, ro, &zero8},
     };
     for (const auto &a : attrs) {
         ESP_ERROR_CHECK(ezb_zcl_custom_cluster_desc_add_manuf_attr(desc, a.id, a.type, a.access, mc, a.value));
@@ -359,10 +367,34 @@ void ThermostatEp::publishRunHours(uint32_t unitHours, uint32_t compressorHours)
     publishing_ = false;
 }
 
+void ThermostatEp::publishDryOut(bool enabled, uint16_t minutes, bool active)
+{
+    publishing_       = true;
+    const uint16_t mc = CONFIG_DAIBEE_MANUF_CODE;
+    uint8_t        en = enabled ? 1 : 0;
+    uint8_t        ac = active ? 1 : 0;
+    setAttr(cluster::kClusterId, cluster::attr::DryOutEnabled, &en, mc);
+    setAttr(cluster::kClusterId, cluster::attr::DryOutMinutes, &minutes, mc);
+    setAttr(cluster::kClusterId, cluster::attr::DryOutActive, &ac, mc);
+    publishing_ = false;
+}
+
 ezb_zcl_status_t ThermostatEp::onDaiBeeWrite(uint16_t attr, const void *value, const char *path)
 {
     if (publishing_) {
         return EZB_ZCL_STATUS_SUCCESS; // our own update, not a request
+    }
+    cluster::DryOutWrite dry;
+    switch (cluster::dryOutWrite(attr, value, dry)) {
+    case cluster::WriteResult::Invalid: return EZB_ZCL_STATUS_INVALID_VALUE; // already refused by the check
+    case cluster::WriteResult::Command:
+        // Applying a setting twice (both callbacks) does no harm, so no dedupe here.
+        ESP_LOGI(TAG, "DaiBee write 0x%04x (via %s) -> dry-out setting", attr, path);
+        if (dryOutSink_) {
+            dryOutSink_(dry);
+        }
+        return EZB_ZCL_STATUS_SUCCESS;
+    case cluster::WriteResult::Ignored: break;
     }
     if (auto w = cluster::runHoursWrite(attr, value)) {
         // Setting a counter twice (both callbacks) does no harm, so no dedupe here.
