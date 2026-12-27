@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "DaiBee",
-        "description": "Fügt ZHA den DaiBee-Quirk hinzu (Lüfterstufe, Swing, Powerful, Econo und zusätzliche Sensoren für DaiBee-Geräte) und kopiert DaiBee-Firmware-Updates in den OTA-Ordner von ZHA."
+        "description": "Fügt ZHA den DaiBee-Quirk hinzu (Lüfterstufe, Swing, Powerful, Econo und zusätzliche Sensoren für DaiBee-Geräte) und lässt ZHA die DaiBee-Firmware, die mit jedem Release kommt, als Update anbieten. Keine Änderungen an der configuration.yaml nötig."
       }
     },
     "abort": {
@@ -15,17 +15,19 @@
       "init": {
         "title": "DaiBee-Optionen",
         "data": {
-          "copy_firmware": "Firmware-Updates in den OTA-Ordner kopieren",
-          "ota_folder": "OTA-Ordner"
+          "register_ota_provider": "DaiBee-Firmware-Updates in ZHA anbieten",
+          "copy_firmware": "Firmware zusätzlich in einen Ordner kopieren",
+          "ota_folder": "Ordner für die Kopie"
         },
         "data_description": {
-          "copy_firmware": "Jede DaiBee-Version enthält die Firmware für die Geräte. Sie wird in den OTA-Ordner kopiert, damit ZHA sie als Update anbieten kann.",
-          "ota_folder": "Ordner, den ZHA als „advanced“ OTA-Provider nutzt, relativ zum Konfigurationsordner oder absolut. Die ZHA-Konfiguration steht in der DaiBee-README."
+          "register_ota_provider": "Fügt die Firmware, die mit der Integration kommt, zur Laufzeit zu den Update-Quellen von ZHA hinzu, nur für DaiBee-Geräte. In der configuration.yaml ist nichts einzutragen.",
+          "copy_firmware": "Nur nötig, wenn du selbst einen \"advanced\" OTA-Provider für ZHA in der configuration.yaml eingerichtet hast (siehe DaiBee-README).",
+          "ota_folder": "Relativ zum Konfigurationsordner oder absolut."
         }
       }
     },
     "error": {
-      "folder_required": "Bitte einen Ordner angeben."
+      "folder_required": "Einen Ordner für die Kopie angeben."
     }
   },
   "issues": {
@@ -35,11 +37,15 @@
     },
     "firmware_ready": {
       "title": "Neue DaiBee-Firmware bereit",
-      "description": "{files} wurde nach {folder} kopiert, während ZHA lief. ZHA liest den OTA-Ordner höchstens einmal am Tag. ZHA neu laden, damit das Update sofort angeboten wird (Einstellungen > Geräte & Dienste > Zigbee Home Automation > drei Punkte > Neu laden). ZHA muss {folder} als OTA-Provider nutzen, siehe DaiBee-README."
+      "description": "{files} wurde nach {folder} kopiert, während ZHA lief. ZHA liest den OTA-Ordner höchstens einmal am Tag. ZHA neu laden, damit das Update sofort angeboten wird (Einstellungen > Geräte & Dienste > Zigbee Home Automation > drei Punkte > Neu laden). Diese Kopie wird nur genutzt, wenn {folder} in der configuration.yaml als OTA-Provider eingerichtet ist, siehe DaiBee-README."
     },
     "quirk_unavailable": {
       "title": "DaiBee-Quirk konnte nicht geladen werden",
       "description": "Der DaiBee-Quirk braucht die Integration Zigbee Home Automation (ZHA) und ihre Bibliotheken. Fehler: {error}"
+    },
+    "ota_unavailable": {
+      "title": "DaiBee-Firmware-Updates werden in ZHA nicht angeboten",
+      "description": "DaiBee konnte seine Firmware nicht zu den Update-Quellen von ZHA hinzufügen: {error}. Firmware-Updates für DaiBee-Geräte werden erst angeboten, wenn das behoben ist. Als Ausweg in den DaiBee-Optionen \"Firmware zusätzlich in einen Ordner kopieren\" einschalten und diesen Ordner in der configuration.yaml als OTA-Provider einrichten (siehe DaiBee-README)."
     }
   }
 }
