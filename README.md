@@ -1,6 +1,7 @@
 # DaiBee
 
-Zigbee bridge for Daikin aircons with an S21 port, built on an ESP32-H2.
+Zigbee bridge for Daikin aircons with an S21 port, built on an ESP32-H2
+(dev boards) or the ESP32-C6 on the [DaiBee board](hardware/daibee-board/).
 Shows up in Home Assistant (ZHA) as a climate entity, without a quirk.
 
 ```
@@ -21,7 +22,8 @@ Status of this version:
 | S21 codec: power/mode/setpoint/fan, swing, powerful, econo, room/outdoor/coil temp, compressor | done, unit tested; tested against `tools/s21sim.py` and Faikout's simulator (all polled queries answered and decoded; `RG` is unknown there and dropped after 3 NAKs as designed); **not yet tried on a real Daikin unit** |
 | DaiBee cluster 0xFC00 + ZHA quirk (fan speeds, swing, powerful, econo, sensors) | done, tested in Home Assistant with the simulator (both directions, reporting after Reconfigure); quirk tests against zha 0.0.80, 1.4.1 and 2.5.2 |
 | Home Assistant integration (HACS): registers the quirk, offers the firmware in ZHA (no YAML) | done, installed via HACS and used for the 0.2.0 OTA update in Home Assistant; tests with the HA test harness (HA 2026.2) |
-| Release builds in GitHub Actions (firmware, OTA file, HACS zip) | done, releases 0.2.0 and 0.2.1 |
+| Release builds in GitHub Actions (firmware, OTA file, HACS zip) | done, releases 0.2.0 and 0.2.1; since 0.5.0 also the ESP32-C6 build for the DaiBee board |
+| DaiBee board v1.0 (ESP32-C6, S21 interface, buck, USB-C), [hardware/daibee-board](hardware/daibee-board/) | designed, JLCPCB files ready; **not yet built** |
 
 Built and tested to compile with **ESP-IDF v5.5.6** and **esp-zigbee-lib 2.1.1**.
 
@@ -382,16 +384,32 @@ the previous one on the next reset.
 ## Releases
 
 Publishing a GitHub release with a tag `vX.Y.Z` runs `.github/workflows/release.yml`.
-It builds the firmware with the S21 backend (ESP-IDF v5.5.6) and attaches:
+It builds the firmware with the S21 backend (ESP-IDF v5.5.6) for both
+hardware variants and attaches:
 
 | File | For |
 |---|---|
-| `daibee.zip` | HACS: the integration with `firmware/daibee-X.Y.Z.zigbee` |
-| `daibee-X.Y.Z.zigbee` | OTA file for ZHA (manual installs) |
-| `daibee-X.Y.Z-full.bin` | first flash of a new board: `esptool.py --chip esp32h2 write_flash 0x0 daibee-X.Y.Z-full.bin` |
+| `daibee.zip` | HACS: the integration with both OTA files in `firmware/` |
+| `daibee-X.Y.Z.zigbee` | OTA file for ZHA, ESP32-H2 dev boards (manual installs) |
+| `daibee-X.Y.Z-full.bin` | first flash of an H2 dev board: `esptool.py --chip esp32h2 write_flash 0x0 daibee-X.Y.Z-full.bin` |
+| `daibee-c6-X.Y.Z.zigbee` | OTA file for the DaiBee board (ESP32-C6) |
+| `daibee-c6-X.Y.Z-full.bin` | first flash of a DaiBee board: `esptool.py --chip esp32c6 write_flash 0x0 daibee-c6-X.Y.Z-full.bin` |
+
+The two variants use different OTA image types (H2 `0xDA1B`, C6 `0xDA1C`), so
+ZHA only offers each board its own image. Local builds of either variant:
+`tools/ci_build.sh <version> h2` or `tools/ci_build.sh <version> c6`.
 
 HACS offers the latest releases as updates. Pull requests build the same files
 as a workflow artifact (version 0.0.0) to check that everything compiles.
+
+## DaiBee board
+
+[hardware/daibee-board](hardware/daibee-board/) is a single 52 x 22 mm board
+that replaces the dev board, level shifter and buck converter: ESP32-C6-MINI-1,
+the Faikout-style MOSFET S21 interface, a 4.5-28 V buck (S21 pin 4 or pin 1),
+USB-C for flashing, BOOT button and LEDs. It comes with JLCPCB production
+files (Gerbers, BOM, CPL), a 3D-printable case and the generator scripts it
+was made with. Firmware: the `daibee-c6-*` files from a release.
 
 ## Switching to the real aircon
 

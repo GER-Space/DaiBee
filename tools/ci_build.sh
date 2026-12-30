@@ -2,15 +2,24 @@
 # Release build of the DaiBee firmware (S21 backend). Runs inside an ESP-IDF
 # environment (e.g. the espressif/idf container in GitHub Actions).
 #
-#   tools/ci_build.sh <version>        e.g. tools/ci_build.sh 0.2.0
+#   tools/ci_build.sh <version> [h2|c6]   e.g. tools/ci_build.sh 0.2.0 c6
 #
-# Output in build/release/:
-#   daibee-<version>.zigbee     OTA file for ZHA
-#   daibee-<version>-full.bin   complete image, flash at 0x0 (first install)
+#   h2 (default)  ESP32-H2 dev boards with a level shifter module
+#   c6            DaiBee board (hardware/daibee-board), ESP32-C6-MINI-1
+#
+# Output in build/release/ (added to what is already there):
+#   daibee[-c6]-<version>.zigbee     OTA file for ZHA
+#   daibee[-c6]-<version>-full.bin   complete image, flash at 0x0 (first install)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-VERSION="${1:?usage: tools/ci_build.sh <major.minor.patch>}"
+VERSION="${1:?usage: tools/ci_build.sh <major.minor.patch> [h2|c6]}"
+VARIANT="${2:-h2}"
+case "$VARIANT" in
+    h2) TARGET=esp32h2; PREFIX=daibee; EXTRA="" ;;
+    c6) TARGET=esp32c6; PREFIX=daibee-c6; EXTRA=";boards/daibee-board-c6.defaults" ;;
+    *) echo "variant must be h2 or c6, got '$VARIANT'" >&2; exit 1 ;;
+esac
 if ! [[ "$VERSION" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
     echo "version must be major.minor.patch, got '$VERSION'" >&2
     exit 1
@@ -30,8 +39,11 @@ EOF
 
 rm -f sdkconfig
 export DAIBEE_VERSION="$VERSION"
-idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.release" set-target esp32h2
-idf.py build
+BUILD="build/$VARIANT"     # one build directory per variant
+rm -rf "$BUILD"
+idf.py -B "$BUILD" -D SDKCONFIG_DEFAULTS="sdkconfig.defaults${EXTRA};sdkconfig.release" set-target "$TARGET"
+idf.py -B "$BUILD" build
+grep -q "^CONFIG_IDF_TARGET=\"${TARGET}\"" sdkconfig || { echo "wrong target" >&2; exit 1; }
 
 grep -q '^CONFIG_DAIBEE_AIRCON_S21=y' sdkconfig || { echo "S21 backend not selected" >&2; exit 1; }
 grep -q "^CONFIG_DAIBEE_OTA_FILE_VERSION=${OTA_VERSION}\$" sdkconfig || { echo "OTA version not set" >&2; exit 1; }
@@ -40,19 +52,19 @@ cfg() { grep -E "^$1=" sdkconfig | cut -d= -f2; }
 MANUF=$(cfg CONFIG_DAIBEE_MANUF_CODE)
 IMAGE_TYPE=$(cfg CONFIG_DAIBEE_OTA_IMAGE_TYPE)
 OUT=build/release
-rm -rf "$OUT"
 mkdir -p "$OUT"
+rm -f "$OUT/${PREFIX}-"[0-9]*
 (
     cd "$OUT"
     python3 ../../tools/image_builder_tool.py -m "$MANUF" -i "$IMAGE_TYPE" \
-        -v "$OTA_VERSION" -g "DaiBee $VERSION" --tag 0x0000 ../daibee.bin
-    mv ./*-ota-file.zigbee "daibee-${VERSION}.zigbee"
+        -v "$OTA_VERSION" -g "DaiBee $VERSION" --tag 0x0000 "../$VARIANT/daibee.bin"
+    mv ./*-ota-file.zigbee "${PREFIX}-${VERSION}.zigbee"
 )
 (
-    cd build
+    cd "$BUILD"
     # esptool 5 calls it merge-bin, older versions merge_bin
-    python3 -m esptool --chip esp32h2 merge-bin -o "release/daibee-${VERSION}-full.bin" @flash_args 2>/dev/null ||
-        python3 -m esptool --chip esp32h2 merge_bin -o "release/daibee-${VERSION}-full.bin" @flash_args
+    python3 -m esptool --chip "$TARGET" merge-bin -o "../release/${PREFIX}-${VERSION}-full.bin" @flash_args 2>/dev/null ||
+        python3 -m esptool --chip "$TARGET" merge_bin -o "../release/${PREFIX}-${VERSION}-full.bin" @flash_args
 )
 rm -f sdkconfig.release
 ls -l "$OUT"

@@ -1,9 +1,11 @@
 name: Release
 
 # Publishing a GitHub release (tag vX.Y.Z) builds the firmware and attaches:
-#   daibee.zip                 HACS download (integration + OTA file)
-#   daibee-X.Y.Z.zigbee        OTA file for ZHA
+#   daibee.zip                 HACS download (integration + OTA files)
+#   daibee-X.Y.Z.zigbee        OTA file for ZHA, ESP32-H2 dev boards
 #   daibee-X.Y.Z-full.bin      complete image for the first flash at 0x0
+#   daibee-c6-X.Y.Z.zigbee     the same two for the DaiBee board (ESP32-C6)
+#   daibee-c6-X.Y.Z-full.bin
 # Pull requests and "Run workflow" build the same files as a workflow artifact,
 # without a release.
 
@@ -45,12 +47,19 @@ jobs:
           fi
           echo "version=$V" >> "$GITHUB_OUTPUT"
 
-      - name: Build firmware
+      - name: Build firmware (ESP32-H2 dev boards)
         uses: espressif/esp-idf-ci-action@v1
         with:
           esp_idf_version: v5.5.6
           target: esp32h2
-          command: bash tools/ci_build.sh ${{ steps.version.outputs.version }}
+          command: bash tools/ci_build.sh ${{ steps.version.outputs.version }} h2
+
+      - name: Build firmware (DaiBee board, ESP32-C6)
+        uses: espressif/esp-idf-ci-action@v1
+        with:
+          esp_idf_version: v5.5.6
+          target: esp32c6
+          command: bash tools/ci_build.sh ${{ steps.version.outputs.version }} c6
 
       - name: Package
         run: python3 tools/package_release.py ${{ steps.version.outputs.version }}

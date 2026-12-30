@@ -1,0 +1,19 @@
+# DaiBee board v1.0 (hardware/daibee-board): ESP32-C6-MINI-1-N4.
+# Applied on top of sdkconfig.defaults by tools/ci_build.sh <version> c6.
+CONFIG_IDF_TARGET="esp32c6"
+
+# S21 interface: inverting MOSFET stages, RX = IO14, TX = IO18
+CONFIG_DAIBEE_AIRCON_S21=y
+CONFIG_DAIBEE_S21_RX_GPIO=14
+CONFIG_DAIBEE_S21_TX_GPIO=18
+CONFIG_DAIBEE_S21_INVERT=y
+
+# BOOT button (pair / factory reset)
+CONFIG_DAIBEE_RESET_GPIO=9
+
+# Own OTA image type, so ZHA never offers the H2 image to a C6 board or the
+# other way round.
+CONFIG_DAIBEE_OTA_IMAGE_TYPE=0xDA1C
+
+# Logs on the USB-C port (USB-Serial/JTAG)
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
