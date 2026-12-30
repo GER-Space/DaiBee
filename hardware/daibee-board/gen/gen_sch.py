@@ -16,6 +16,16 @@ from kiutils.items.schitems import (SchematicSymbol, LocalLabel, NoConnect, Text
 
 import design
 
+# Deterministic UUIDs (same order of creation -> same IDs), so regenerating
+# the schematic only changes what really changed.
+_uuid_count = 0
+
+
+def new_uuid():
+    global _uuid_count
+    _uuid_count += 1
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"daibee-board/sch/{_uuid_count}"))
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, ".."))
 PROJECT = "daibee-board"
@@ -83,7 +93,7 @@ def make_label(net, x, y, angle):
     just = Justify(horizontally="right") if angle in (180, 270) else Justify(horizontally="left")
     return LocalLabel(text=net, position=Position(X=x, Y=y, angle=angle),
                       effects=Effects(font=Font(width=1.27, height=1.27), justify=just),
-                      uuid=str(uuid.uuid4()))
+                      uuid=new_uuid())
 
 
 def prop(key, value, x, y, hide=False, pid=None):
@@ -102,7 +112,7 @@ def main():
     sch = Schematic.create_new()
     sch.version = "20230121"
     sch.generator = "eeschema"
-    sch.uuid = str(uuid.uuid4())
+    sch.uuid = new_uuid()
     sch.paper = PageSettings(paperSize="A3")
     sch.titleBlock = TitleBlock(title="DaiBee board", date="2026-12-30", revision="1.0",
                                 company="GER-Space/DaiBee",
@@ -121,7 +131,7 @@ def main():
         sch.texts.append(Text(text=title, position=Position(X=ox, Y=head_y, angle=0),
                               effects=Effects(font=Font(width=2.0, height=2.0, bold=True),
                                               justify=Justify(horizontally="left")),
-                              uuid=str(uuid.uuid4())))
+                              uuid=new_uuid()))
         x = ox
         for ref in refs:
             p = parts[ref]
@@ -147,8 +157,8 @@ def main():
             ss = SchematicSymbol(libraryNickname=lib, entryName=name,
                                  position=Position(X=cx, Y=cy, angle=0), unit=1,
                                  inBom=not p["dnp"], onBoard=True, dnp=p["dnp"],
-                                 uuid=str(uuid.uuid4()), properties=props,
-                                 pins={pp.number: str(uuid.uuid4()) for pp in pins})
+                                 uuid=new_uuid(), properties=props,
+                                 pins={pp.number: new_uuid() for pp in pins})
             ss.instances = [SymbolProjectInstance(name=PROJECT, paths=[
                 SymbolProjectPath(sheetInstancePath="/" + sch.uuid, reference=ref, unit=1)])]
             sch.schematicSymbols.append(ss)
@@ -164,7 +174,7 @@ def main():
                 if net is None:
                     if pp.electricalType != "no_connect":
                         sch.noConnects.append(NoConnect(position=Position(X=px, Y=py),
-                                                        uuid=str(uuid.uuid4())))
+                                                        uuid=new_uuid()))
                     continue
                 done.add(key)
                 sch.labels.append(make_label(net, px, py, label_angle(float(pp.position.angle or 0))))
@@ -180,7 +190,7 @@ def main():
         sch.texts.append(Text(text=t, position=Position(X=x, Y=y, angle=0),
                               effects=Effects(font=Font(width=1.5, height=1.5),
                                               justify=Justify(horizontally="left")),
-                              uuid=str(uuid.uuid4())))
+                              uuid=new_uuid()))
     out = os.path.join(ROOT, PROJECT + ".kicad_sch")
     sch.to_file(out)
     print("wrote", out, len(sch.schematicSymbols), "symbols", len(sch.labels), "labels")
