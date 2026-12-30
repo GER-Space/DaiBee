@@ -41,10 +41,12 @@ def gerbers():
     gdir = os.path.join(TMP, "gerbers")
     shutil.rmtree(gdir, ignore_errors=True)
     os.makedirs(gdir)
+    # All files use the board's lower-left corner as origin (drill/place
+    # origin), so Gerbers, drill and CPL coordinates are positive and match.
     run("kicad-cli", "pcb", "export", "gerbers", "-o", gdir + "/", "--layers", LAYERS,
-        "--subtract-soldermask", "--no-x2", PCB)
+        "--subtract-soldermask", "--no-x2", "--use-drill-file-origin", PCB)
     run("kicad-cli", "pcb", "export", "drill", "-o", gdir + "/", "--format", "excellon",
-        "--excellon-units", "mm", "--excellon-separate-th", PCB)
+        "--excellon-units", "mm", "--excellon-separate-th", "--drill-origin", "plot", PCB)
     files = sorted(os.listdir(gdir))
     out = os.path.join(OUT, "daibee-board-gerbers.zip")
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
@@ -68,7 +70,7 @@ def correction(fp_name):
 def cpl():
     pos = os.path.join(TMP, "pos.csv")
     run("kicad-cli", "pcb", "export", "pos", "-o", pos, "--format", "csv", "--units", "mm",
-        "--side", "both", PCB)
+        "--side", "both", "--use-drill-file-origin", PCB)
     rows = []
     with open(pos) as f:
         for r in csv.DictReader(f):
@@ -79,6 +81,10 @@ def cpl():
             rot = (float(r["Rot"]) + correction(footprint_name(ref))) % 360
             rows.append([ref, f"{float(r['PosX']):.3f}mm", f"{float(r['PosY']):.3f}mm",
                          "Top" if r["Side"] == "top" else "Bottom", f"{rot:g}"])
+    for r in rows:
+        x, y = float(r[1][:-2]), float(r[2][:-2])
+        if not (0 <= x <= 52 and 0 <= y <= 22):
+            raise RuntimeError(f"{r[0]} at {x},{y} is outside the board")
     placed = {r[0] for r in rows}
     want = {p["ref"] for p in design.PARTS if p["lcsc"] and not p["dnp"]}
     if placed != want:

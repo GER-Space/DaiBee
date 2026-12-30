@@ -32,7 +32,7 @@ with only different GPIO numbers.
 | `production/daibee-board-gerbers.zip` | Gerbers and drill files for JLCPCB |
 | `production/daibee-board-bom.csv` | BOM with LCSC part numbers |
 | `production/daibee-board-cpl.csv` | Placement file (rotations corrected for JLCPCB) |
-| `docs/` | Schematic PDF, assembly drawing, renders, STEP model of the assembled board |
+| `docs/` | Schematic PDF, assembly drawing, renders, STEP model, KiCad DRC report |
 | `case/` | 3D-printable case (base + lid) |
 | `gen/` | Generator: `design.py` is the single source of truth for parts and nets |
 | `lib/` | Custom symbols, Espressif footprint and 3D model |
@@ -108,6 +108,8 @@ To build it yourself: `tools/ci_build.sh <version> c6` (uses
 - Buck: TPS54202H, 10 uH, 2 x 22 uF, FB 100k/22k (3.30 V), EN pulled up from
   VIN with 510k as in TI's application section. Inputs OR-ed through B5819W
   Schottkys; minimum input is about 4.7 V (5 V minus the diode).
+- Production files use the board's lower-left corner as origin, so Gerber,
+  drill and CPL coordinates are positive and match each other.
 - L1 uses KiCad's Sunlord SWPA4020S land pattern; the SMNR4020-10UH in the
   BOM has the same 4 x 4 mm body (alternative with stock: any 4020 10 uH
   shielded inductor, >= 1 A).
@@ -115,6 +117,52 @@ To build it yourself: `tools/ci_build.sh <version> c6` (uses
   so the ground does not depend on the autorouter.
 - Antenna: module antenna at the board edge, no copper on either layer under
   and beside it (keep-out), GND pour on both layers elsewhere.
+
+### 5 V supply margin (JP1 2-3 or USB)
+
+The TPS54202H needs 4.5 V (recommended minimum; UVLO rising 3.9-4.4 V).
+The B5819W drops about 0.3 V at the board's 40-70 mA, so a 5.00 V source
+gives about 4.7 V at VIN: 0.2 V above the recommended minimum. If the unit's
+pin 1 sags to 4.75 V, VIN is about 4.45 V, at the edge. Below 4.5 V the
+regulator runs at 100 % duty and still delivers about VIN - 0.03 V, so 3.3 V
+holds, but start-up depends on the UVLO threshold of the individual chip.
+That is why pin 4 (12-14 V, lots of margin) is the default: measure pin 1
+under load before choosing it. USB has the same margin; it is meant for
+flashing and the bench. (A lower-drop diode or ideal-diode circuit would be a
+rev 1.1 improvement.)
+
+### Component check against datasheets
+
+| Part | Checked |
+|---|---|
+| U1 ESP32-C6-MINI-1 | Pin numbers from Espressif's datasheet table 3-1; Espressif's official footprint (pad numbers = datasheet pins). GND 1/2/11/14/36-53, 3V3 3, EN 8, USB 17/18, IO14 19, IO15 20, IO8 22, IO9 23, IO18 24, IO6 15, RXD0/TXD0 30/31 |
+| U2 TPS54202H | TSOT-23-6: 1 GND, 2 SW, 3 VIN, 4 FB, 5 EN, 6 BOOT (TI datasheet). VIN max 28 V (S21 12-14 V). FB 100k/22k = 3.30 V. EN 510k from VIN as in TI's application section (EN pin current < 50 uA) |
+| Q1/Q2 BSS138 | SOT-23 G-S-D (pins 1-2-3), 50 V, Vth 0.8 V; gate drive 3.3 V or the unit's level |
+| D1/D2 B5819W | 40 V 1 A Schottky, pad 1 = cathode (band) |
+| D3 1N4148WS, D4/D5 LESD5Z5.0 | 100 V; 5 V stand-off ESD diodes on the 5 V S21 data lines |
+| C4 10 uF 25 V X5R | on VIN (max 14 V); effective capacitance at 14 V is about 4-5 uF, fine for the board's < 100 mA |
+| C7/C8 22 uF 25 V X5R | at 3.3 V about 15 uF effective each; TI's 44 uF value is for 2 A loads |
+| J1 S5B-EH, J2 TYPE-C-31-M-12 | KiCad footprints made for exactly these parts; J1 pin 1 = square pad = S21 pin 1 (1:1 cable) |
+| L1 SMNR4020-10UH | 4 x 4 mm, 1.6 A; footprint is the Sunlord SWPA4020S land pattern (same body size) |
+
+Schematic and board come from the same generator, so the table above is the
+independent check of `design.py` itself. KiCad's DRC (`docs/drc-report.txt`,
+KiCad 7.0.11) and a netlist comparison (schematic vs. design.py, board pads vs.
+design.py) cover the rest.
+
+### Bring-up checklist (first boards)
+
+1. Look at the board: rotations as in the JLCPCB preview, no bridges at the
+   module pads.
+2. USB-C only (nothing on J1): PWR LED on, 3V3 test pad 3.25-3.35 V,
+   current from USB below about 100 mA.
+3. Flash `daibee-c6-*-full.bin` over USB-C, check the log on the USB serial
+   port, pair with ZHA.
+4. Antenna: compare RSSI/LQI in ZHA with an H2 dev board at the same spot.
+5. S21 on the bench: 12 V on J1 pin 4/5, a USB-TTL adapter (5 V) on pins
+   2/3 with `tools/s21sim.py`; "Aircon connected" must turn on.
+6. At the unit: measure CN_S21 pins 1 and 4 (unit on) before plugging in.
+7. Case: print it, check the S21 plug, USB-C and the BOOT tab.
 
 **Status: not yet built.** This is the first revision; the schematic, DRC and
 netlist checks pass, but nothing has been tested on real hardware yet.

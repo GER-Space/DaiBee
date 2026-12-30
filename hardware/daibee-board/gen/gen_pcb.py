@@ -415,6 +415,10 @@ def build():
     board.SetCopperLayerCount(2)
     ds.SetBoardThickness(mm(1.6))
     add_outline(board)
+    # Drill/place origin at the lower-left corner: production files get
+    # positive coordinates (fab.py uses it for Gerbers, drill and CPL).
+    ds.SetAuxOrigin(pt(X0, Y0 + H))
+    ds.SetGridOrigin(pt(X0, Y0 + H))
 
     nets = {}
     for name in sorted(design.NETS):

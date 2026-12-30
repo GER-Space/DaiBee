@@ -1,0 +1,38 @@
+** Drc report for daibee-board.kicad_pcb **
+** Created on 2026-12-30 07:44:20 **
+
+** Found 7 DRC violations **
+[silk_edge_clearance]: Silkscreen clipped by board edge
+    Rule: board setup constraints silk; Severity: warning
+    @(151.0000 mm, 122.0000 mm): Line on Edge.Cuts
+    @(118.3000 mm, 120.1000 mm): Line on F.Silkscreen
+[silk_edge_clearance]: Silkscreen clipped by board edge
+    Rule: board setup constraints silk; Severity: warning
+    @(151.0000 mm, 122.0000 mm): Line on Edge.Cuts
+    @(118.3000 mm, 122.0000 mm): Line on F.Silkscreen
+[silk_edge_clearance]: Silkscreen clipped by board edge
+    Rule: board setup constraints silk; Severity: warning
+    @(151.0000 mm, 122.0000 mm): Line on Edge.Cuts
+    @(127.7000 mm, 120.1000 mm): Line on F.Silkscreen
+[silk_edge_clearance]: Silkscreen clipped by board edge
+    Rule: board setup constraints silk; Severity: warning
+    @(100.0000 mm, 121.0000 mm): Line on Edge.Cuts
+    @(100.0000 mm, 117.6000 mm): Line on F.Silkscreen
+[silk_edge_clearance]: Silkscreen clipped by board edge
+    Rule: board setup constraints silk; Severity: warning
+    @(100.0000 mm, 121.0000 mm): Line on Edge.Cuts
+    @(116.6000 mm, 117.6000 mm): Line on F.Silkscreen
+[silk_edge_clearance]: Silkscreen clipped by board edge
+    Rule: board setup constraints silk; Severity: warning
+    @(100.0000 mm, 121.0000 mm): Line on Edge.Cuts
+    @(100.0000 mm, 104.4000 mm): Line on F.Silkscreen
+[silk_edge_clearance]: Silkscreen clipped by board edge
+    Rule: board setup constraints silk; Severity: warning
+    @(100.0000 mm, 121.0000 mm): Line on Edge.Cuts
+    @(99.8000 mm, 104.2000 mm): Line on F.Silkscreen
+
+** Found 0 unconnected pads **
+
+** Found 0 Footprint errors **
+
+** End of Report **

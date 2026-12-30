@@ -10,6 +10,10 @@
 #   gen/build.sh --no-route keep the routed board, only re-check and re-export
 set -euo pipefail
 cd "$(dirname "$0")"
+# KiCad's standard libraries (for the DRC library check)
+export KICAD7_FOOTPRINT_DIR="${KICAD7_FOOTPRINT_DIR:-/usr/share/kicad/footprints}"
+export KICAD7_SYMBOL_DIR="${KICAD7_SYMBOL_DIR:-/usr/share/kicad/symbols}"
+export KICAD7_3DMODEL_DIR="${KICAD7_3DMODEL_DIR:-/usr/share/kicad/3dmodels}"
 ROOT=..
 DOCS=$ROOT/docs
 mkdir -p "$DOCS"
