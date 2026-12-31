@@ -31,7 +31,7 @@ with only different GPIO numbers.
 | `daibee-board.kicad_pro/.kicad_sch/.kicad_pcb` | KiCad 7 project (opens in KiCad 7, 8 and 9) |
 | `production/daibee-board-gerbers.zip` | Gerbers and drill files for JLCPCB |
 | `production/daibee-board-bom.csv` | BOM with LCSC part numbers |
-| `production/daibee-board-cpl.csv` | Placement file (rotations corrected for JLCPCB) |
+| `production/daibee-board-cpl.csv` | Placement file (rotations and positions corrected for JLCPCB) |
 | `docs/` | Schematic PDF, assembly drawing, renders, STEP model, KiCad DRC report |
 | `case/` | 3D-printable case (base + lid) |
 | `gen/` | Generator: `design.py` is the single source of truth for parts and nets |
@@ -41,19 +41,28 @@ with only different GPIO numbers.
 
 1. **PCB:** upload `production/daibee-board-gerbers.zip`. Defaults are fine:
    2 layers, 1.6 mm, FR4, any colour, HASL lead-free. 5 pieces.
-2. **PCB Assembly:** switch it on, *Economic*, *Top side*, quantity 5 (or 2+).
-   Tooling holes: "Added by JLCPCB".
+2. **PCB Assembly:** switch it on, **Standard**, *Top side*, quantity 5 (or 2+).
+   Economic does not work: JLCPCB marks the ESP32-C6 module "Standard Only".
+   Edge rails/fiducials: "Added by JLCPCB" (Standard needs at least
+   70 x 70 mm, so the board gets snap-off rails; break them off before
+   fitting the case). In the PCB build time, "24 hours (PCBA only)" is free.
 3. Upload `daibee-board-bom.csv` and `daibee-board-cpl.csv`.
 4. **Parts check:** all 23 lines should match. Important ones:
-   - U1 ESP32-C6-MINI-1-N4 **C5736265** (alternative: -H4, C6553337)
+   - U1 ESP32-C6-MINI-1-N4 **C5736265** (the -H4 alternative C6553337 is
+     rarely in stock; -1U variants have an external antenna, don't use them)
    - U2 TPS54202HDDCR C527684, L1 SMNR4020-10UH C135263
-   - J1 S5B-EH **C265103** is through-hole: tick it if JLCPCB offers THT
-     assembly, otherwise leave it out and solder it yourself (5 pins).
+   - J1 S5B-EH **C265103** is through-hole; JLCPCB hand-solders it.
+   - D6 and D7 share C2286, so JLCPCB shows a "same part" warning and
+     leaves them unticked: tick both. Also make sure U1 is ticked.
    - R17 is intentionally not in the BOM (not fitted).
-5. **Placement preview: check the rotations** before paying, especially
-   - U1: antenna end at the **left board edge** (the end without parts)
-   - U2 and Q1/Q2: pin-1 dot matches the footprint marking
-   - D1-D5: cathode bar on the marked side; LEDs D6/D7 the same
+5. **Placement preview: check every part sits on its pads** before paying.
+   The CPL corrects the parts that were wrong in the first preview:
+   - U1: module body over its pads, antenna end flush with the **left board
+     edge** (JLCPCB's origin is the pad-area centre, not the body centre)
+   - J1: pins over the five holes, body towards the right edge (JLCPCB's
+     origin is the middle pin, KiCad's is pin 1)
+   - U2, Q1, Q2: body upright, pin-1 dot at the silkscreen triangle
+   - D1-D5: cathode ("-") on the marked side; LEDs D6/D7 cathode down
    - J2 USB-C: opening at the lower board edge
 6. Shipping: DHL Express.
 
