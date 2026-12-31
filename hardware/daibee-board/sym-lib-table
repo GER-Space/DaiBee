@@ -1,0 +1,3 @@
+(sym_lib_table
+  (lib (name "DaiBee")(type "KiCad")(uri "${KIPRJMOD}/lib/DaiBee.kicad_sym")(options "")(descr "DaiBee custom symbols"))
+)

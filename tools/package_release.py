@@ -4,10 +4,13 @@
     python3 tools/package_release.py <version>
 
 Writes dist/:
-  daibee.zip                 HACS download: custom_components/daibee with the
-                             OTA file in firmware/ and the version in manifest.json
-  daibee-<version>.zigbee    OTA file (for manual installs)
-  daibee-<version>-full.bin  complete image for the first flash at 0x0
+  daibee.zip                    HACS download: custom_components/daibee with the
+                                OTA files in firmware/ and the version in manifest.json
+  daibee[-c6]-<version>.zigbee  OTA files (for manual installs)
+  daibee[-c6]-<version>-full.bin  complete images for the first flash at 0x0
+
+The H2 build (daibee-*) is required; the C6 board build (daibee-c6-*) is
+included when tools/ci_build.sh <version> c6 has produced it.
 """
 
 from __future__ import annotations
@@ -36,6 +39,16 @@ def main() -> int:
         if not path.is_file():
             print(f"missing {path}; run tools/ci_build.sh {version} first")
             return 1
+    otas = [ota]
+    fulls = [full]
+    c6_ota = RELEASE / f"daibee-c6-{version}.zigbee"
+    c6_full = RELEASE / f"daibee-c6-{version}-full.bin"
+    if c6_ota.is_file() != c6_full.is_file():
+        print("incomplete C6 build: need both", c6_ota.name, "and", c6_full.name)
+        return 1
+    if c6_ota.is_file():
+        otas.append(c6_ota)
+        fulls.append(c6_full)
 
     if DIST.exists():
         shutil.rmtree(DIST)
@@ -55,10 +68,11 @@ def main() -> int:
                 z.writestr("manifest.json", json.dumps(manifest, indent=2) + "\n")
             else:
                 z.write(path, rel.as_posix())
-        z.write(ota, f"firmware/{ota.name}")
+        for path in otas:
+            z.write(path, f"firmware/{path.name}")
 
-    shutil.copy2(ota, DIST / ota.name)
-    shutil.copy2(full, DIST / full.name)
+    for path in otas + fulls:
+        shutil.copy2(path, DIST / path.name)
 
     with zipfile.ZipFile(DIST / "daibee.zip") as z:
         for name in z.namelist():
