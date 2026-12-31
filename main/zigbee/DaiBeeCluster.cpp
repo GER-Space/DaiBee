@@ -142,22 +142,36 @@ WriteResult fromWrite(uint16_t attrId, const void *value, AcCommand &cmd)
 
 WriteResult dryOutWrite(uint16_t attrId, const void *value, DryOutWrite &out)
 {
-    if (attrId != attr::DryOutEnabled && attrId != attr::DryOutMinutes) {
+    if (attrId != attr::DryOutEnabled && attrId != attr::DryOutMinutes && attrId != attr::SmartDryOut) {
         return WriteResult::Ignored;
     }
     if (!value) {
         return WriteResult::Invalid;
     }
-    if (attrId == attr::DryOutEnabled) {
+    if (attrId == attr::DryOutEnabled || attrId == attr::SmartDryOut) {
         const uint8_t v = *static_cast<const uint8_t *>(value);
         if (v > 1) return WriteResult::Invalid;
-        out.enabled = v == 1;
+        (attrId == attr::DryOutEnabled ? out.enabled : out.smart) = v == 1;
         return WriteResult::Command;
     }
     uint16_t minutes;
     std::memcpy(&minutes, value, sizeof(minutes)); // ZCL buffer, maybe unaligned
     if (!validDryOutMinutes(minutes)) return WriteResult::Invalid;
     out.minutes = minutes;
+    return WriteResult::Command;
+}
+
+WriteResult selfCleanWrite(uint16_t attrId, const void *value, bool &start)
+{
+    if (attrId != attr::SelfClean) {
+        return WriteResult::Ignored;
+    }
+    if (!value) {
+        return WriteResult::Invalid;
+    }
+    const uint8_t v = *static_cast<const uint8_t *>(value);
+    if (v > 1) return WriteResult::Invalid;
+    start = v == 1;
     return WriteResult::Command;
 }
 

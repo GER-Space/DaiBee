@@ -20,6 +20,7 @@ Status of this version:
 | S21 link layer (UART 2400 8E2, framing, checksum escape, ACK/NAK) | done, tested on hardware against `tools/s21sim.py` and Faikout's simulator (USB-TTL adapter, level shifter) |
 | S21 codec: power/mode/setpoint/fan, swing, powerful, econo, room/outdoor/coil temp, compressor | done, unit tested; tested against `tools/s21sim.py` and Faikout's simulator (all polled queries answered and decoded; `RG` is unknown there and dropped after 3 NAKs as designed); **not yet tried on a real Daikin unit** |
 | DaiBee cluster 0xFC00 + ZHA quirk (fan speeds, swing, powerful, econo, sensors) | done, tested in Home Assistant with the simulator (both directions, reporting after Reconfigure); quirk tests against zha 0.0.80, 1.4.1 and 2.5.2 |
+| Dry-out after cooling, smart dry-out, self clean program | done, unit tested and tested against `tools/s21sim.py`; **not yet tried on a real Daikin unit**, smart limits are first guesses (see below) |
 | Home Assistant integration (HACS): registers the quirk, offers the firmware in ZHA (no YAML) | done, installed via HACS and used for the 0.2.0 OTA update in Home Assistant; tests with the HA test harness (HA 2026.2) |
 | Release builds in GitHub Actions (firmware, OTA file, HACS zip) | done, releases 0.2.0 and 0.2.1 |
 
@@ -213,9 +214,9 @@ so before that HA only saw changes made from HA). After updating a device from
 The quirk works with both quirk layouts (`zhaquirks.builder` in current Home
 Assistant, `zigpy.quirks.v2` in older versions).
 
-After updating to 0.3.0 (running hours, board diagnostics) or 0.4.0 (dry-out
-after cooling), click **Reconfigure** on the device page once more so ZHA sets
-up reporting for the new attributes.
+After updating to 0.3.0 (running hours, board diagnostics), 0.4.0 (dry-out
+after cooling) or 0.5.0 (smart dry-out, self clean), click **Reconfigure** on
+the device page once more so ZHA sets up reporting for the new attributes.
 
 ### Dry-out after cooling
 
@@ -258,6 +259,73 @@ Rules:
 
 During a dry-out the climate entity and the Mode select show **Fan only**;
 that is the unit's real state.
+
+#### Smart dry-out
+
+With **Smart dry-out** switched on (firmware 0.5.0 and newer, default off),
+the dry-out ends when the coil is dry instead of after a fixed time:
+
+- It ends once the **coil temperature** has stayed **within 1.0 °C of the room
+  temperature** (or above it) for **10 minutes** without a break. If it drops
+  back below, the 10 minutes start again. The room warms up during drying too,
+  so it is always compared with the current room temperature.
+- It never ends before **15 minutes** of drying.
+- **Dry-out time** becomes the maximum. If it is shorter than 15 minutes, the
+  dry-out time wins.
+- Without a coil or room temperature it runs on the timer, as before.
+- After a link loss or a restart the 10 minutes start again (the time already
+  dried still counts for the 15 minutes).
+
+Why not "coil = room": a wet coil stays near the wet-bulb temperature, which in
+humid air is only 2–4 °C below the room, so the margin is small. The sensor
+also measures one spot; the drain pan and fan wheel can still be wet, hence
+the settle time and the minimum.
+
+The limits are first values, checked against two runs of Daikin's own
+programs on an FTKC25 (cloud readings every ~10 min): the coil came within
+1 °C of the room after 20–25 min of drying, so the rule gives about 30 min,
+like Daikin's automatic coil clean. To tune them, record the **Coil
+temperature** sensor during a few timer-based dry-outs.
+
+On units with Daikin's own automatic coil clean (runs after every switch-off),
+use either that or DaiBee's dry-out, not both.
+
+### Self clean
+
+For units without a built-in coil clean (firmware 0.5.0 and newer). Normal use
+often doesn't run long enough to get the coil really cold and wet; the
+program does it on purpose, so the condensate rinses the coil, and then dries
+it. Start it with the **Self clean** switch; **Self clean status** shows
+*idle*, *cooling* or *drying*. Switching it off stops the program.
+
+1. The board remembers mode, setpoint and fan speed.
+2. **Cold phase:** cool at **18 °C** with **low** fan for **60 minutes**.
+3. **Dry phase:** fan only, low. With **Smart dry-out** on it ends when the coil
+   is dry (dry-out time as the maximum), otherwise after the **Dry-out time**.
+   This runs even if "Dry-out after cooling" is off.
+4. Switch off and put back mode, setpoint and fan speed.
+
+Rules:
+
+- **Any change cancels it**, from the remote or HA, like the dry-out; whatever
+  you set stays. **Off means off:** switching off keeps the unit off and puts
+  the settings back. A normal dry-out never starts on top of the program, nor
+  after switching it off during the program.
+- The cold phase ends **on time**, also when the room reaches 18 °C and the
+  compressor stops, and also across a link loss (the end time keeps counting;
+  the dry phase starts once the aircon answers again).
+- **Restart or power cut:** the cold phase is never resumed. If the unit is
+  still on (cooling at 18 °C or in fan only), the board goes on with drying;
+  if it is off, it stays off and the settings are put back. Anything else set
+  meanwhile: the program is dropped.
+- Starting it during a dry-out takes the dry-out over (its settings are the
+  ones put back at the end). It needs the aircon connected; otherwise the
+  switch goes back to off.
+- The unit's own **freeze protection** stays in charge of the coil.
+
+For comparison, Daikin's own coil clean on an FTKC25 took about 93 minutes:
+60–70 minutes with the compressor at 66 Hz (coil down to about 9 °C), then
+25–30 minutes of fan only, then the unit switched itself off.
 
 ### Running hours and filter cleaning reminder
 
@@ -325,6 +393,9 @@ Manufacturer-specific, manufacturer code `0x131B`, endpoint 1. Defined in
 | 0x0040 | dry_out_enabled | bool | R/W, report | dry-out after cooling on/off, kept in NVS |
 | 0x0041 | dry_out_minutes | uint16 | R/W, report | dry-out time 10 .. 180 min (others: INVALID_VALUE), kept in NVS |
 | 0x0042 | dry_out_active | bool | R, report | a dry-out is running |
+| 0x0043 | smart_dry_out | bool | R/W, report | end the dry-out when the coil is dry, kept in NVS |
+| 0x0044 | self_clean | bool | R/W, report | write 1 to start, 0 to stop; reads 1 while the program runs |
+| 0x0045 | self_clean_status | enum8 | R, report | 0 idle, 1 cooling, 2 drying |
 
 ## OTA updates via ZHA
 

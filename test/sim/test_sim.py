@@ -57,6 +57,7 @@ class SimTest(unittest.TestCase):
         """Run the harness; returns (states, checksums). on_sync: callables, one per 'sync' op."""
         self.published = []
         self.dry_phases = []
+        self.sc_phases = []
         with tempfile.TemporaryFile("w+") as err:
             states, sums, syncs = [], [], list(on_sync)
             with subprocess.Popen([HARNESS, str(self.master), *ops], stdin=subprocess.PIPE,
@@ -77,6 +78,8 @@ class SimTest(unittest.TestCase):
                         self.published.append(int(line.split()[1]))
                     elif line.startswith("DRYOUT "):
                         self.dry_phases.append(line.split()[1])
+                    elif line.startswith("SELFCLEAN "):
+                        self.sc_phases.append(tuple(line.split()[1:3]))
                 rc = proc.wait(timeout=60)
             err.seek(0)
             log = err.read()
@@ -387,6 +390,92 @@ class SimTest(unittest.TestCase):
         self.assertEqual(self.dry_phases[-3:], ["running", "finishing", "idle"])
         self.assertEqual((after["online"], after["power"], after["mode"]), (True, False, "cool"))
         self.assertEqual(self._ac(), (False, "cool", 23.5, "3"))
+
+    # --- self clean program (bridge/SelfClean, wired like the Bridge)
+
+    def _cold_running(self, minutes=20, extra=()):
+        """Ops: unit off (cool 23.5, speed 3), self clean started at t=0, cold phase running."""
+        self.set_ac(power=False, mode="cool", setpoint=23.5, fan="3", room=25.0, coil=25.0)
+        return [f"drymin:{minutes}", *extra, "clock:0", "poll", "selfclean:start", "scphase",
+                "poll", "scphase", "print"]
+
+    def test_self_clean_full_cycle(self):
+        cold_end = 60 * self.MIN
+        ops = self._cold_running(20)
+        states, _ = self.harness(
+            *ops,
+            f"clock:{cold_end - 1}", "poll", "scphase",
+            f"clock:{cold_end}", "scphase", "poll", "scphase", "print",   # fan only, low
+            f"clock:{cold_end + 20 * self.MIN - 1}", "poll", "scphase",
+            f"clock:{cold_end + 20 * self.MIN}", "scphase", "poll", "scphase", "print", "dryphase")
+        self.assertEqual(self.sc_phases, [
+            ("starting_cold", "cooling"), ("cold", "cooling"), ("cold", "cooling"),
+            ("starting_dry", "drying"), ("drying", "drying"), ("drying", "drying"),
+            ("finishing", "drying"), ("idle", "idle")])
+        cold, dry, after = states
+        self.assertEqual((cold["power"], cold["mode"], cold["setpoint"], cold["fan"]), (True, "cool", 1800, "1"))
+        self.assertEqual((dry["power"], dry["mode"], dry["fan"]), (True, "fan", "1"))
+        # Off, with mode, setpoint and fan speed from before; the dry-out (off) never ran.
+        self.assertEqual((after["power"], after["mode"], after["setpoint"], after["fan"]), (False, "cool", 2350, "3"))
+        self.assertEqual(self._ac(), (False, "cool", 23.5, "3"))
+        self.assertEqual(self.dry_phases, ["idle"])
+
+    def test_self_clean_smart_dry_phase(self):
+        cold_end = 60 * self.MIN
+        ops = self._cold_running(60, extra=("smart:on",))
+        def coil(c, room):
+            return lambda sim: (setattr(sim.ac, "coil", c), setattr(sim.ac, "room", room))
+        self.harness(
+            *ops, "sync", "poll",                                   # coil 9 C in the cold phase
+            f"clock:{cold_end}", "poll", "scphase",                 # drying
+            f"clock:{cold_end + 5 * self.MIN}", "sync", "poll",     # coil 25.5 / room 26: within 1 C
+            f"clock:{cold_end + 15 * self.MIN - 1}", "scphase",     # settled 10 min, dried < 15 min
+            f"clock:{cold_end + 15 * self.MIN}", "scphase", "poll", "scphase",
+            on_sync=[coil(9.0, 21.0), coil(25.5, 26.0)])
+        self.assertEqual([p for p, _ in self.sc_phases[-4:]], ["drying", "drying", "finishing", "idle"])
+        self.assertEqual(self._ac(), (False, "cool", 23.5, "3"))
+
+    def test_self_clean_remote_off_no_dry_out(self):
+        # Dry-out after cooling is on, and the unit cooled > 5 min: still no dry-out after "off".
+        ops = self._cold_running(20, extra=("dryout:20",))
+        self.harness(*ops, f"clock:{20 * self.MIN}", "sync", "poll", "scphase", "dryphase",
+                     "poll", "poll", "scphase", "dryphase",
+                     on_sync=[lambda sim: setattr(sim.ac, "power", False)])
+        self.assertEqual(self.sc_phases[-2:], [("idle", "idle"), ("idle", "idle")])
+        self.assertEqual(self.dry_phases, ["idle", "idle"])
+        self.assertEqual(self._ac(), (False, "cool", 23.5, "3"))  # off, settings restored
+
+    def test_self_clean_remote_change_cancels(self):
+        ops = self._cold_running(20)
+        def remote(sim):
+            sim.ac.setpoint = 24.0
+            sim.ac.fan = "auto"
+        self.harness(*ops, f"clock:{20 * self.MIN}", "sync", "poll", "scphase",
+                     f"clock:{70 * self.MIN}", "poll", "scphase", on_sync=[remote])
+        self.assertEqual(self.sc_phases[-2:], [("idle", "idle"), ("idle", "idle")])
+        self.assertEqual(self._ac(), (True, "cool", 24.0, "auto"))  # left as the user set it
+
+    def test_self_clean_stop_and_user_off(self):
+        ops = self._cold_running(20)
+        self.harness(*ops, "selfclean:stop", "scphase", "poll", "poll", "scphase")
+        self.assertEqual(self.sc_phases[-2:], [("finishing", "drying"), ("idle", "idle")])
+        self.assertEqual(self._ac(), (False, "cool", 23.5, "3"))
+        ops = self._cold_running(20)
+        self.harness(*ops, "user:power=off", "scphase", "poll", "poll")
+        self.assertEqual(self.sc_phases[-1], ("idle", "idle"))
+        self.assertEqual(self._ac(), (False, "cool", 23.5, "3"))
+
+    def test_self_clean_cold_phase_not_extended_by_link_loss(self):
+        ops = self._cold_running(20)
+        def silent(on):
+            return lambda sim: setattr(sim, "silent", on)
+        self.harness(*ops, f"clock:{20 * self.MIN}", "sync", "poll:3",
+                     f"clock:{70 * self.MIN}", "scphase",            # end passed while offline
+                     "sync", "poll", "scphase", "poll", "scphase", "print",
+                     on_sync=[silent(True), silent(False)])
+        self.assertEqual(self.sc_phases[-3:], [("cold", "cooling"), ("starting_dry", "drying"),
+                                               ("drying", "drying")])
+        self.assertEqual(self._ac()[:2], (True, "fan"))
 
     def test_swing(self):
         for v in (False, True):

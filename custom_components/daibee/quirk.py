@@ -94,6 +94,14 @@ def _attr(attr_id: int, attr_type: type) -> ZCLAttributeDef:
         return ZCLAttributeDef(id=attr_id, type=attr_type, is_manufacturer_specific=True)
 
 
+class SelfCleanStatus(t.enum8):
+    """What the self clean program is doing."""
+
+    Idle = 0
+    Cooling = 1
+    Drying = 2
+
+
 class AcMode(t.enum8):
     """Power and operating mode; unlike ZHA's climate entity it includes dry and fan only."""
 
@@ -135,6 +143,9 @@ class DaiBeeCluster(CustomCluster):
         dry_out_enabled = _attr(0x0040, t.Bool)
         dry_out_minutes = _attr(0x0041, t.uint16_t)
         dry_out_active = _attr(0x0042, t.Bool)
+        smart_dry_out = _attr(0x0043, t.Bool)
+        self_clean = _attr(0x0044, t.Bool)
+        self_clean_status = _attr(0x0045, SelfCleanStatus)
 
 
 def _temperature(value: int) -> float | None:
@@ -284,6 +295,36 @@ _A = DaiBeeCluster.AttributeDefs
         reporting_config=_CONTROL,
         translation_key="daibee_dry_out_active",
         fallback_name="Dry-out active",
+    )
+    # Smart dry-out: end when the coil has stayed within 1 C of the room for 10 min (at least
+    # 15 min of drying); "Dry-out time" is then the maximum. Also used by the self clean.
+    .switch(
+        _A.smart_dry_out.name,
+        DAIBEE_CLUSTER_ID,
+        entity_type=EntityType.CONFIG,
+        reporting_config=_CONTROL,
+        translation_key="daibee_smart_dry_out",
+        fallback_name="Smart dry-out",
+    )
+    # Self clean: cool at 18 C with low fan for 60 min, dry with the fan, switch off and
+    # restore the settings. On = start, off = stop; any other change cancels it.
+    .switch(
+        _A.self_clean.name,
+        DAIBEE_CLUSTER_ID,
+        entity_type=EntityType.STANDARD,
+        reporting_config=_CONTROL,
+        translation_key="daibee_self_clean",
+        fallback_name="Self clean",
+    )
+    .enum(
+        _A.self_clean_status.name,
+        SelfCleanStatus,
+        DAIBEE_CLUSTER_ID,
+        entity_platform=EntityPlatform.SENSOR,
+        entity_type=EntityType.STANDARD,
+        reporting_config=_CONTROL,
+        translation_key="daibee_self_clean_status",
+        fallback_name="Self clean status",
     )
     # Running hours, kept on the board across restarts. For a filter cleaning reminder:
     # automate on "Running hours" and press "Reset running hours" after cleaning.

@@ -29,13 +29,7 @@ static bool cooling(const AcState &s)
     }
 }
 
-// What a user can change with the remote or HA. Sensors (temperatures, compressor) differ
-// all the time and are no user change.
-static bool sameSettings(const AcState &a, const AcState &b)
-{
-    return a.power == b.power && a.mode == b.mode && a.setpoint == b.setpoint && a.fan == b.fan &&
-           a.swingV == b.swingV && a.swingH == b.swingH && a.powerful == b.powerful && a.econo == b.econo;
-}
+static bool sameSettings(const AcState &a, const AcState &b) { return sameUserSettings(a, b); }
 
 static bool triggerMode(AcMode m) { return m == AcMode::Cool || m == AcMode::Dry || m == AcMode::Auto; }
 
@@ -113,13 +107,14 @@ std::optional<AcCommand> DryOut::finish(uint64_t nowMs, const char *why)
 
 std::optional<AcCommand> DryOut::maybeStart(const AcState &before, uint64_t nowMs)
 {
-    if (!settings_.enabled || !triggerMode(before.mode) || coolMs_ < kDryOutMinRunMs) {
+    if (!settings_.enabled || inhibited_ || !triggerMode(before.mode) || coolMs_ < kDryOutMinRunMs) {
         return std::nullopt;
     }
-    restore_ = DryOutSaved{before.mode, before.setpoint, before.fan, 0};
+    restore_ = DryOutSaved{before.mode, before.setpoint, before.fan, 0, 0};
     phase_   = Phase::Starting;
     phaseMs_ = nowMs;
-    endMs_   = nowMs + uint64_t(settings_.minutes) * 60 * 1000;
+    durMin_  = settings_.minutes;
+    endMs_   = nowMs + uint64_t(durMin_) * 60 * 1000;
     note("cooling ended, starting dry-out (fan only, low)");
 
     AcCommand cmd;
@@ -129,11 +124,43 @@ std::optional<AcCommand> DryOut::maybeStart(const AcState &before, uint64_t nowM
     return cmd;
 }
 
+// The unit shows fan only: drying runs. endMs_ and durMin_ are set by the caller.
+void DryOut::startRunning(const AcState &s, uint64_t nowMs, uint16_t driedMin)
+{
+    runningRef_  = s; // incl. whatever the unit made of "low"
+    phase_       = Phase::Running;
+    dryStartMs_  = nowMs;
+    driedBaseMs_ = uint64_t(driedMin) * 60 * 1000;
+    smart_.reset();
+}
+
+std::optional<AcCommand> DryOut::checkRunning(const AcState &s, uint64_t nowMs)
+{
+    if (nowMs >= endMs_) {
+        return finish(nowMs, "dry-out time is up, switching off");
+    }
+    if (settings_.smart && smart_.done(s, nowMs, driedBaseMs_ + (nowMs - dryStartMs_))) {
+        return finish(nowMs, "coil is dry, ending dry-out");
+    }
+    return std::nullopt;
+}
+
+std::optional<DryOutSaved> DryOut::takeOver()
+{
+    if (phase_ == Phase::Idle) {
+        return std::nullopt;
+    }
+    note("self clean takes over the dry-out");
+    phase_ = Phase::Idle;
+    return restore_;
+}
+
 std::optional<AcCommand> DryOut::onState(const AcState &s, uint64_t nowMs)
 {
     if (!s.online) {
         // No transitions across a link loss: we do not know what happened meanwhile.
         haveLast_ = false;
+        smart_.reset(); // the coil must settle again once the link is back
         return std::nullopt;
     }
     const bool gap = !haveLast_;
@@ -149,9 +176,10 @@ std::optional<AcCommand> DryOut::onState(const AcState &s, uint64_t nowMs)
 
     case Phase::Starting:
         if (s.power && s.mode == AcMode::Fan) {
-            runningRef_ = s; // incl. whatever the unit made of "low"
-            phase_      = Phase::Running;
+            // The time still counts from the trigger; the smart minimum starts here.
+            startRunning(s, nowMs, 0);
             note("dry-out running");
+            out = checkRunning(s, nowMs); // starts the settle time if the coil is already dry
         } else if (s.power) {
             cancel("unit switched on in another mode, dry-out cancelled");
         } else if (nowMs - phaseMs_ > kDryOutStartTimeoutMs) {
@@ -167,8 +195,8 @@ std::optional<AcCommand> DryOut::onState(const AcState &s, uint64_t nowMs)
             out    = offAndRestore();
         } else if (!sameSettings(s, runningRef_)) {
             cancel("settings changed during dry-out, dry-out cancelled");
-        } else if (nowMs >= endMs_) {
-            out = finish(nowMs, "dry-out time is up, switching off");
+        } else {
+            out = checkRunning(s, nowMs);
         }
         break;
 
@@ -187,9 +215,12 @@ std::optional<AcCommand> DryOut::onState(const AcState &s, uint64_t nowMs)
             if (restore_.remainingMin == 0) {
                 out = finish(nowMs, "resumed dry-out has no time left, switching off");
             } else {
-                phase_ = Phase::Running;
-                endMs_ = nowMs + uint64_t(restore_.remainingMin) * 60 * 1000;
+                // The smart settle time starts again; the dried time counts for the minimum.
+                startRunning(s, nowMs, restore_.driedMin);
+                durMin_ = static_cast<uint16_t>(restore_.driedMin + restore_.remainingMin);
+                endMs_  = nowMs + uint64_t(restore_.remainingMin) * 60 * 1000;
                 note("dry-out resumed");
+                out = checkRunning(s, nowMs);
             }
         } else if (!s.power && s.mode == AcMode::Fan) {
             // Off but still set to fan only: restore the settings, keep it off.
@@ -222,9 +253,10 @@ std::optional<AcCommand> DryOut::onTick(uint64_t nowMs)
         return std::nullopt;
 
     case Phase::Running:
-        // Only with the link up: otherwise finish when it is back (onState).
-        if (linkUp() && nowMs >= endMs_) {
-            return finish(nowMs, "dry-out time is up, switching off");
+        // Only with the link up: otherwise finish when it is back (onState). The smart
+        // check runs here too: states only come when something changes.
+        if (linkUp()) {
+            return checkRunning(last_, nowMs);
         }
         return std::nullopt;
 
@@ -275,6 +307,8 @@ std::optional<DryOutSaved> DryOut::saved(uint64_t nowMs) const
         uint64_t       leftMin = (leftMs + 59999) / 60000;
         leftMin                = (leftMin + 4) / 5 * 5;
         s.remainingMin         = static_cast<uint16_t>(leftMin);
+        // Derived from the remaining time, so both change together (at most every 5 min).
+        s.driedMin = durMin_ > s.remainingMin ? static_cast<uint16_t>(durMin_ - s.remainingMin) : 0;
         return s;
     }
     }

@@ -166,6 +166,9 @@ def test_cluster_definition(quirked):
         "dry_out_enabled": (0x0040, BOOL),
         "dry_out_minutes": (0x0041, UINT16),
         "dry_out_active": (0x0042, BOOL),
+        "smart_dry_out": (0x0043, BOOL),
+        "self_clean": (0x0044, BOOL),
+        "self_clean_status": (0x0045, ENUM8),
     }
     for name, (attr_id, dtype) in expected.items():
         attr = c.find_attribute(name)
@@ -203,6 +206,9 @@ def test_entities(quirked):
         "dry_out_enabled": ("ConfigurableAttributeSwitch", "Dry-out after cooling"),
         "dry_out_minutes": ("NumberConfigurationEntity", "Dry-out time"),
         "dry_out_active": ("BinarySensor", "Dry-out active"),
+        "smart_dry_out": ("ConfigurableAttributeSwitch", "Smart dry-out"),
+        "self_clean": ("ConfigurableAttributeSwitch", "Self clean"),
+        "self_clean_status": ("EnumSensor", "Self clean status"),
     }
     assert set(entities) == set(expected)
     for suffix, (cls, name) in expected.items():
@@ -211,12 +217,13 @@ def test_entities(quirked):
 
     # Controls are regular entities, the technical values are diagnostics.
     for suffix in ("ac_mode", "fan_speed", "swing", "powerful", "econo", "outdoor_temperature", "run_hours",
-                   "dry_out_active"):
+                   "dry_out_active", "self_clean", "self_clean_status"):
         assert entities[suffix]._attr_entity_category is None, suffix
     for suffix in ("coil_temperature", "compressor_frequency", "aircon_connected", "free_heap", "min_free_heap",
                    "cpu_load", "uptime", "reset_reason", "compressor_hours"):
         assert str(entities[suffix]._attr_entity_category).endswith("diagnostic"), suffix
-    for suffix in ("reset_run_hours", "reset_compressor_hours", "dry_out_enabled", "dry_out_minutes"):
+    for suffix in ("reset_run_hours", "reset_compressor_hours", "dry_out_enabled", "dry_out_minutes",
+                   "smart_dry_out"):
         assert str(entities[suffix]._attr_entity_category).endswith("config"), suffix
 
     assert options(entities["fan_speed"]) == ["Auto", "Quiet", "Speed 1", "Speed 2", "Speed 3", "Speed 4", "Speed 5"]
@@ -292,7 +299,11 @@ async def test_swing_write_frame(quirked, option, value):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("suffix,attr_id", [("powerful", 0x0002), ("econo", 0x0003), ("dry_out_enabled", 0x0040)])
+@pytest.mark.parametrize(
+    "suffix,attr_id",
+    [("powerful", 0x0002), ("econo", 0x0003), ("dry_out_enabled", 0x0040), ("smart_dry_out", 0x0043),
+     ("self_clean", 0x0044)],
+)
 async def test_switch_write_frames(quirked, suffix, attr_id):
     qdev, entities = quirked
     sw = entities[suffix]
@@ -325,6 +336,20 @@ def test_dry_out_reports(quirked):
     assert str(entities["dry_out_active"]._attr_device_class).lower().endswith("running")
     deliver(qdev, report_frame([(0x0042, BOOL, b"\x00")]))
     assert not entities["dry_out_active"].is_on
+
+
+def test_smart_dry_out_and_self_clean_reports(quirked):
+    qdev, entities = quirked
+    deliver(qdev, report_frame([(0x0043, BOOL, b"\x01"), (0x0044, BOOL, b"\x01"), (0x0045, ENUM8, b"\x01")]))
+    assert entities["smart_dry_out"].is_on
+    assert entities["self_clean"].is_on
+    assert str(entities["self_clean_status"].native_value).lower() == "cooling"
+    deliver(qdev, report_frame([(0x0045, ENUM8, b"\x02")]))
+    assert str(entities["self_clean_status"].native_value).lower() == "drying"
+    # The board refused or ended the program: the switch follows the reported state.
+    deliver(qdev, report_frame([(0x0044, BOOL, b"\x00"), (0x0045, ENUM8, b"\x00")]))
+    assert not entities["self_clean"].is_on
+    assert str(entities["self_clean_status"].native_value).lower() == "idle"
 
 
 @pytest.mark.asyncio

@@ -12,8 +12,14 @@
 //     dryout:<min>      enable dry-out with that time; published states feed it, its
 //                       commands are sent after the poll (like the command queue)
 //     clock:<ms>        set the fake clock and run the dry-out's periodic tick
-//     user:k=v,...      a user (HA) command: through the dry-out, then send() (keys as send:)
+//     user:k=v,...      a user (HA) command: through self clean and dry-out, then send() (keys as send:)
 //     dryphase          print DRYOUT <phase>
+//     drymin:<min>      set the dry-out time without switching the dry-out on (self clean dry phase)
+//     smart:on|off      smart dry-out
+//   Self clean (bridge/SelfClean), wired like the Bridge (no dry-out while it runs):
+//     selfclean:start   start (takes over a running dry-out); its command is sent at once
+//     selfclean:stop    stop
+//     scphase           print SELFCLEAN <phase> <status>
 
 #include <cstdio>
 #include <cstdlib>
@@ -27,6 +33,7 @@
 #include "ac/S21Aircon.h"
 #undef private
 #include "bridge/DryOut.h"
+#include "bridge/SelfClean.h"
 
 using namespace daibee;
 
@@ -117,26 +124,34 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    DryOut                   dryOut;
-    bool                     dryOutOn = false;
-    bool                     printPublished = false;
-    uint64_t                 clockMs  = 0;
-    std::optional<AcCommand> pending; // the Bridge's submit(): sent after the current poll
+    DryOut                 dryOut;
+    SelfClean              selfClean(dryOut.settings());
+    bool                   automation     = false; // dry-out / self clean wired in
+    bool                   printPublished = false;
+    uint64_t               clockMs        = 0;
+    std::vector<AcCommand> pending; // the Bridge's submit(): sent after the current poll
+
+    dryOut.setLogger([](const char *msg) { fprintf(stderr, "DryOut: %s\n", msg); });
+    selfClean.setLogger([](const char *msg) { fprintf(stderr, "SelfClean: %s\n", msg); });
 
     ac.listener_ = [&](const AcState &st) {
         if (printPublished) {
             printf("PUBLISHED %d\n", st.setpoint);
             fflush(stdout);
         }
-        if (dryOutOn) {
-            if (auto c = dryOut.onState(st, clockMs)) pending = c;
+        if (automation) {
+            // Bridge::onAcState
+            const bool cleaning = selfClean.active();
+            if (auto c = selfClean.onState(st, clockMs)) pending.push_back(*c);
+            dryOut.setInhibited(cleaning || selfClean.active());
+            if (auto c = dryOut.onState(st, clockMs)) pending.push_back(*c);
         }
     };
     auto flush = [&] {
-        if (pending) {
-            ac.send(*pending);
-            pending.reset();
+        for (const AcCommand &c : pending) {
+            ac.send(c);
         }
+        pending.clear();
     };
 
     for (int i = 2; i < argc; ++i) {
@@ -151,20 +166,35 @@ int main(int argc, char **argv)
             ac.send(parseCommand(op.substr(5)));
         } else if (op == "listen") {
             printPublished = true;
-        } else if (op.rfind("dryout:", 0) == 0) {
-            dryOutOn = true;
-            dryOut.setEnabled(true, clockMs);
+        } else if (op.rfind("dryout:", 0) == 0 || op.rfind("drymin:", 0) == 0) {
+            automation = true;
+            if (op[3] == 'o') dryOut.setEnabled(true, clockMs);
             if (!dryOut.setMinutes(static_cast<uint16_t>(std::stoi(op.substr(7))))) {
                 fprintf(stderr, "bad dry-out minutes\n");
                 return 2;
             }
-            dryOut.setLogger([](const char *msg) { fprintf(stderr, "DryOut: %s\n", msg); });
+        } else if (op.rfind("smart:", 0) == 0) {
+            automation = true;
+            dryOut.setSmart(parseBool(op.substr(6)));
         } else if (op.rfind("clock:", 0) == 0) {
             clockMs = std::stoull(op.substr(6));
-            if (auto c = dryOut.onTick(clockMs)) pending = c;
+            if (auto c = selfClean.onTick(clockMs)) pending.push_back(*c);
+            if (auto c = dryOut.onTick(clockMs)) pending.push_back(*c);
             flush();
         } else if (op.rfind("user:", 0) == 0) {
-            ac.send(dryOut.onUserCommand(parseCommand(op.substr(5))));
+            ac.send(dryOut.onUserCommand(selfClean.onUserCommand(parseCommand(op.substr(5)))));
+        } else if (op == "selfclean:start" || op == "selfclean:stop") {
+            automation = true;
+            std::optional<AcCommand> c;
+            if (op == "selfclean:stop") {
+                c = selfClean.stop(clockMs);
+            } else if (selfClean.canStart()) {
+                c = selfClean.start(clockMs, dryOut.takeOver());
+            }
+            if (c) ac.send(*c);
+        } else if (op == "scphase") {
+            printf("SELFCLEAN %s %s\n", toString(selfClean.phase()), toString(selfClean.status()));
+            fflush(stdout);
         } else if (op == "dryphase") {
             printf("DRYOUT %s\n", toString(dryOut.phase()));
             fflush(stdout);

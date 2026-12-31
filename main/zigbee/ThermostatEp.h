@@ -15,6 +15,7 @@
 #include "freertos/FreeRTOS.h"
 
 #include "ac/AcState.h"
+#include "bridge/SelfClean.h"
 #include "zigbee/DaiBeeCluster.h"
 #include "zigbee/ThermostatSetpoints.h"
 
@@ -30,13 +31,18 @@ public:
     // hand the work to the Zigbee task queue, do not set attributes from here.
     using RunHoursSink = std::function<void(const cluster::RunHoursWrite &)>;
 
-    // Write to dry_out_enabled / dry_out_minutes (validated). Same rules as RunHoursSink.
+    // Write to dry_out_enabled / dry_out_minutes / smart_dry_out (validated). Same rules
+    // as RunHoursSink.
     using DryOutSink = std::function<void(const cluster::DryOutWrite &)>;
+
+    // Write to self_clean: true = start, false = stop. Same rules as RunHoursSink.
+    using SelfCleanSink = std::function<void(bool start)>;
 
     explicit ThermostatEp(CommandSink sink) : sink_(std::move(sink)) {}
 
     void setRunHoursSink(RunHoursSink sink) { runHoursSink_ = std::move(sink); }
     void setDryOutSink(DryOutSink sink) { dryOutSink_ = std::move(sink); }
+    void setSelfCleanSink(SelfCleanSink sink) { selfCleanSink_ = std::move(sink); }
 
     // Build the endpoint descriptor (clusters + attributes).
     ezb_af_ep_desc_t createEndpoint();
@@ -62,7 +68,10 @@ public:
     void publishRunHours(uint32_t unitHours, uint32_t compressorHours);
 
     // Dry-out settings and state into the DaiBee cluster. Zigbee task only.
-    void publishDryOut(bool enabled, uint16_t minutes, bool active);
+    void publishDryOut(bool enabled, uint16_t minutes, bool active, bool smart);
+
+    // Self clean state into the DaiBee cluster. Zigbee task only.
+    void publishSelfClean(bool active, SelfCleanStatus status);
 
 private:
     void setAttr(uint16_t cluster, uint16_t attr, void *value, uint16_t manufCode = EZB_ZCL_STD_MANUF_CODE);
@@ -74,6 +83,7 @@ private:
     CommandSink  sink_;
     RunHoursSink runHoursSink_;
     DryOutSink   dryOutSink_;
+    SelfCleanSink selfCleanSink_;
     AcState      last_;          // last state published, used for mode-dependent mapping
     ZclSetpoints seenSetpoints_{last_.setpoint, last_.setpoint}; // last published or accepted setpoints
     bool        publishing_ = false;

@@ -22,6 +22,7 @@ idf_component_register(
         "util/ResetButton.cpp"
         "util/Diagnostics.cpp" "util/RunHours.cpp" "util/DryOutStore.cpp"
         "bridge/DryOut.cpp"
+        "bridge/SelfClean.cpp"
     INCLUDE_DIRS "."
     PRIV_REQUIRES ${daibee_priv_requires}
 )

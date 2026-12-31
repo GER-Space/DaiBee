@@ -25,6 +25,9 @@
 //   0x0040  dry_out_enabled        bool    R/W, report    dry-out after cooling on/off (kept in NVS)
 //   0x0041  dry_out_minutes        uint16  R/W, report    dry-out time, 10..180 min (kept in NVS)
 //   0x0042  dry_out_active         bool    R, report      a dry-out is running
+//   0x0043  smart_dry_out          bool    R/W, report    end the dry-out when the coil is dry (kept in NVS)
+//   0x0044  self_clean             bool    R/W, report    write 1 to start, 0 to stop; reads 1 while running
+//   0x0045  self_clean_status      enum8   R, report      0 idle, 1 cooling, 2 drying
 //
 // This file is plain C++ (no ESP-IDF), so the mapping is unit tested on the host.
 
@@ -57,6 +60,9 @@ constexpr uint16_t CompressorHours     = 0x0031;
 constexpr uint16_t DryOutEnabled       = 0x0040;
 constexpr uint16_t DryOutMinutes       = 0x0041;
 constexpr uint16_t DryOutActive        = 0x0042;
+constexpr uint16_t SmartDryOut         = 0x0043;
+constexpr uint16_t SelfClean           = 0x0044;
+constexpr uint16_t SelfCleanStatus     = 0x0045;
 } // namespace attr
 
 enum class FanSpeed : uint8_t { Auto = 0, Quiet = 1, Speed1 = 2, Speed2 = 3, Speed3 = 4, Speed4 = 5, Speed5 = 6 };
@@ -135,9 +141,14 @@ WriteResult fromWrite(uint16_t attrId, const void *value, AcCommand &cmd);
 struct DryOutWrite {
     std::optional<bool>     enabled;
     std::optional<uint16_t> minutes;
+    std::optional<bool>     smart;
 };
 
 // Command: `out` was filled. Invalid: out of range (reject the write). Ignored: other attribute.
 WriteResult dryOutWrite(uint16_t attrId, const void *value, DryOutWrite &out);
+
+// A write to self_clean (bridge/SelfClean): start = true to start, false to stop.
+// Command: `start` was set. Invalid: not 0/1. Ignored: other attribute.
+WriteResult selfCleanWrite(uint16_t attrId, const void *value, bool &start);
 
 } // namespace daibee::cluster

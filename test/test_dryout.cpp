@@ -448,6 +448,207 @@ static void testPersistence()
     }
 }
 
+// --- smart dry-out ----------------------------------------------------------------------
+
+// Fan only with a coil temperature (room 27.0 C).
+static AcState fanCoil(std::optional<int16_t> coil, std::optional<int16_t> room = 2700)
+{
+    AcState s  = unit(true, AcMode::Fan, kDryOutFan);
+    s.coilTemp = coil;
+    s.roomTemp = room;
+    return s;
+}
+
+// Smart dry-out (60 min max): cooled 0..10 min, off at 10 min, fan only from 10:03 with a wet coil.
+static DryOut smartRunning(uint16_t minutes = 60)
+{
+    DryOut d;
+    d.setEnabled(true, 0);
+    d.setSmart(true);
+    CHECK(d.setMinutes(minutes));
+    d.onState(unit(true, AcMode::Cool), 0);
+    CHECK(isStart(d.onState(unit(false, AcMode::Cool), 10 * MIN)));
+    CHECK(!d.onState(fanCoil(1500), 10 * MIN + 3000));
+    CHECK(d.phase() == DryOut::Phase::Running);
+    return d;
+}
+
+static void testSmartDryOut()
+{
+    CHECK(kSmartDryMargin == 100 && kSmartDrySettleMs == 10 * MIN && kSmartDryMinMs == 15 * MIN);
+    CHECK(!DryOutSettings{}.smart); // default off
+
+    // Settled: within 1.0 C from 20 min, ends after 10 min without a break (tick only, no new state).
+    {
+        DryOut d = smartRunning();
+        CHECK(!d.onState(fanCoil(2599), 18 * MIN)); // 1.01 C below: not yet
+        CHECK(!d.onState(fanCoil(2601), 19 * MIN)); // 0.99 C below: within
+        CHECK(!d.onTick(28 * MIN));
+        CHECK(!d.onTick(29 * MIN - 1));
+        CHECK(isFinish(d.onTick(29 * MIN)));
+        CHECK(d.phase() == DryOut::Phase::Finishing);
+    }
+    // Exactly 1.0 C below counts; the coil above the room counts too (one-sided margin).
+    {
+        DryOut d = smartRunning();
+        CHECK(!d.onState(fanCoil(2600), 20 * MIN));
+        CHECK(!d.onState(fanCoil(2750), 25 * MIN)); // above the room: still settled
+        CHECK(isFinish(d.onTick(30 * MIN)));
+    }
+    // The room warms up during drying: compared with the current room temperature.
+    {
+        DryOut d = smartRunning();
+        CHECK(!d.onState(fanCoil(2550, 2600), 20 * MIN)); // within 1.0 of 26.0
+        CHECK(!d.onState(fanCoil(2550, 2700), 22 * MIN)); // room now 27.0: 1.5 below, restart
+        CHECK(!d.onState(fanCoil(2650, 2700), 24 * MIN));
+        CHECK(!d.onTick(33 * MIN));
+        CHECK(isFinish(d.onTick(34 * MIN)));
+    }
+    // Settle restart: drops back below at 25 min, within again at 27 min -> ends at 37 min.
+    {
+        DryOut d = smartRunning();
+        d.onState(fanCoil(2650), 20 * MIN);
+        CHECK(!d.onState(fanCoil(2500), 25 * MIN));
+        CHECK(!d.onTick(30 * MIN));
+        CHECK(!d.onState(fanCoil(2650), 27 * MIN));
+        CHECK(!d.onTick(36 * MIN));
+        CHECK(isFinish(d.onTick(37 * MIN)));
+    }
+    // Minimum: settled from the start (10:03), but never before 15 min of drying (25:03).
+    {
+        DryOut d;
+        d.setEnabled(true, 0);
+        d.setSmart(true);
+        d.onState(unit(true, AcMode::Cool), 0);
+        d.onState(unit(false, AcMode::Cool), 10 * MIN);
+        d.onState(fanCoil(2690), 10 * MIN + 3000);
+        CHECK(!d.onTick(20 * MIN + 3000)); // settled 10 min, dried only 10
+        CHECK(!d.onTick(25 * MIN + 2999));
+        CHECK(isFinish(d.onTick(25 * MIN + 3000)));
+    }
+    // Maximum: the coil never settles, the dry-out time ends it.
+    {
+        DryOut d = smartRunning(20);
+        CHECK(!d.onTick(29 * MIN));
+        CHECK(isFinish(d.onTick(30 * MIN)));
+    }
+    // Maximum shorter than the smart minimum: the maximum wins.
+    {
+        DryOut d = smartRunning(10);
+        d.onState(fanCoil(2690), 11 * MIN);
+        CHECK(isFinish(d.onTick(20 * MIN)));
+    }
+    // Missing coil or room temperature: plain timer.
+    for (int which = 0; which < 2; ++which) {
+        DryOut  d = smartRunning(40);
+        AcState s = which == 0 ? fanCoil(std::nullopt) : fanCoil(2690, std::nullopt);
+        d.onState(s, 12 * MIN);
+        CHECK(!d.onTick(45 * MIN));
+        CHECK(isFinish(d.onTick(50 * MIN)));
+    }
+    // A temperature missing for a moment restarts the settle time.
+    {
+        DryOut d = smartRunning();
+        d.onState(fanCoil(2650), 20 * MIN);
+        d.onState(fanCoil(std::nullopt), 25 * MIN);
+        d.onState(fanCoil(2650), 26 * MIN);
+        CHECK(!d.onTick(35 * MIN));
+        CHECK(isFinish(d.onTick(36 * MIN)));
+    }
+    // Link loss restarts the settle time; nothing ends while the link is down.
+    {
+        DryOut d = smartRunning();
+        d.onState(fanCoil(2650), 20 * MIN);
+        CHECK(!d.onState(offline(), 25 * MIN));
+        CHECK(!d.onTick(30 * MIN));
+        CHECK(!d.onState(fanCoil(2650), 31 * MIN));
+        CHECK(!d.onTick(40 * MIN));
+        CHECK(isFinish(d.onTick(41 * MIN)));
+    }
+    // Smart off: a dry coil does not end it early.
+    {
+        DryOut d = smartRunning();
+        d.setSmart(false);
+        d.onState(fanCoil(2690), 20 * MIN);
+        CHECK(!d.onTick(40 * MIN));
+        CHECK(isFinish(d.onTick(70 * MIN)));
+    }
+    // Switched on during a dry-out: used from the next evaluation.
+    {
+        DryOut d = smartRunning();
+        d.setSmart(false);
+        d.onState(fanCoil(2690), 20 * MIN);
+        CHECK(!d.onTick(35 * MIN));
+        d.setSmart(true);
+        CHECK(!d.onTick(36 * MIN)); // settle time starts now
+        CHECK(isFinish(d.onTick(46 * MIN)));
+    }
+    // A user change still cancels a smart dry-out.
+    {
+        DryOut  d  = smartRunning();
+        AcState sp = fanCoil(2650);
+        sp.fan     = AcFan::Speed4;
+        CHECK(!d.onState(sp, 20 * MIN));
+        CHECK(!d.active());
+    }
+    // Dried time saved with the remaining time (both change together).
+    {
+        DryOut d = smartRunning(); // trigger at 10 min, 60 min
+        auto   s = d.saved(30 * MIN);
+        CHECK(s && s->remainingMin == 40 && s->driedMin == 20);
+        s = d.saved(32 * MIN);
+        CHECK(s && s->remainingMin == 40 && s->driedMin == 20); // 38 -> 40
+        CHECK(d.saved(10 * MIN + 3000)->driedMin == 0);
+    }
+    // Reboot: settle time starts again, the dried time counts for the minimum.
+    {
+        DryOut r;
+        r.setSmart(true);
+        r.resume(DryOutSaved{AcMode::Cool, 2400, AcFan::Speed2, 30, 20});
+        CHECK(!r.onState(fanCoil(2650), 1000));
+        CHECK(r.phase() == DryOut::Phase::Running);
+        CHECK(!r.onTick(1000 + 10 * MIN - 1));
+        CHECK(isFinish(r.onTick(1000 + 10 * MIN), AcMode::Cool, AcFan::Speed2, 2400));
+    }
+    {
+        DryOut r;
+        r.setSmart(true);
+        r.resume(DryOutSaved{AcMode::Cool, 2400, AcFan::Speed2, 30, 0}); // e.g. a v1 blob
+        r.onState(fanCoil(2650), 1000);
+        CHECK(!r.onTick(1000 + 10 * MIN)); // settled, but dried only 10 min
+        CHECK(isFinish(r.onTick(1000 + 15 * MIN), AcMode::Cool, AcFan::Speed2, 2400));
+        CHECK(r.saved(1000 + 15 * MIN)->remainingMin == 0);
+    }
+}
+
+static void testSelfCleanHooks()
+{
+    // Inhibited: no dry-out, and the switch-off seen meanwhile is used up.
+    {
+        DryOut d;
+        d.setEnabled(true, 0);
+        d.setInhibited(true);
+        d.onState(unit(true, AcMode::Cool), 0);
+        CHECK(!d.onState(unit(false, AcMode::Cool), 30 * MIN));
+        d.setInhibited(false);
+        CHECK(!d.onState(unit(false, AcMode::Cool), 31 * MIN));
+        CHECK(!d.active());
+        // A later cooling period triggers as usual.
+        d.onState(unit(true, AcMode::Cool), 40 * MIN);
+        CHECK(isStart(d.onState(unit(false, AcMode::Cool), 50 * MIN)));
+    }
+    // Take over: idle without a command, returns the settings to restore.
+    {
+        DryOut d = startedDryOut();
+        d.onState(unit(true, AcMode::Fan, kDryOutFan), 11 * MIN);
+        auto t = d.takeOver();
+        CHECK(t && t->mode == AcMode::Cool && t->setpoint == 2350 && t->fan == AcFan::Speed3);
+        CHECK(!d.active() && !d.saved(12 * MIN));
+        CHECK(!d.takeOver());
+        CHECK(!d.onTick(80 * MIN));
+    }
+}
+
 int main()
 {
     testHappyPath();
@@ -456,6 +657,8 @@ int main()
     testStartAndFinishEdgeCases();
     testLinkLoss();
     testPersistence();
+    testSmartDryOut();
+    testSelfCleanHooks();
     std::printf("%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

@@ -61,6 +61,14 @@ struct AcCommand {
     }
 };
 
+// What a user can change with the remote or HA. Sensors (temperatures, compressor) differ
+// all the time and are no user change.
+inline bool sameUserSettings(const AcState &a, const AcState &b)
+{
+    return a.power == b.power && a.mode == b.mode && a.setpoint == b.setpoint && a.fan == b.fan &&
+           a.swingV == b.swingV && a.swingH == b.swingH && a.powerful == b.powerful && a.econo == b.econo;
+}
+
 // Daikin setpoint limits (0.01 degC) as documented for S21 ('@' .. 'X'), 0.5 degC steps.
 constexpr int16_t kSetpointMin = 1800;
 constexpr int16_t kSetpointMax = 3000;

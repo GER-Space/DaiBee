@@ -9,6 +9,10 @@
 //   3. When the time is up, it switches the unit off and restores mode, setpoint and fan
 //      speed, so the next start does not come up in fan only.
 //
+// Smart mode (optional, see bridge/SmartDry.h): the dry-out ends once the coil has stayed
+// close to the room temperature for a while, after a minimum drying time. The dry-out
+// time is then the maximum. Without coil or room temperature it runs on the timer.
+//
 // Any user change during a dry-out (remote or HA) cancels it. Switching off during a
 // dry-out keeps the unit off (and restores the settings), it never starts a new one.
 // While the aircon does not answer, nothing is triggered; a running dry-out finishes when
@@ -22,6 +26,7 @@
 #include <optional>
 
 #include "ac/AcState.h"
+#include "bridge/SmartDry.h"
 
 namespace daibee {
 
@@ -38,7 +43,8 @@ inline bool validDryOutMinutes(uint16_t m) { return m >= kDryOutMinMinutes && m 
 
 struct DryOutSettings {
     bool     enabled = false;
-    uint16_t minutes = kDryOutDefaultMinutes;
+    uint16_t minutes = kDryOutDefaultMinutes; // with smart: the maximum
+    bool     smart   = false;                 // end when the coil is dry (bridge/SmartDry.h)
 };
 
 // What a running dry-out needs after a reboot.
@@ -47,6 +53,7 @@ struct DryOutSaved {
     int16_t  setpoint     = 2400;
     AcFan    fan          = AcFan::Auto;
     uint16_t remainingMin = 0;            // rounded up to 5 minutes, 0 = finish at once
+    uint16_t driedMin     = 0;            // dried so far (time - remaining), for the smart minimum
 
     bool operator==(const DryOutSaved &) const = default;
 };
@@ -73,6 +80,17 @@ public:
     // Takes effect with the next dry-out. Invalid values are ignored (returns false).
     bool setMinutes(uint16_t minutes);
 
+    // Smart mode on/off; a running dry-out uses the new value from the next evaluation.
+    void setSmart(bool smart) { settings_.smart = smart; }
+
+    // While set (the self clean program runs), no dry-out starts. A switch-off seen
+    // meanwhile is used up, it cannot start a dry-out later.
+    void setInhibited(bool inhibited) { inhibited_ = inhibited; }
+
+    // The self clean program takes over a running dry-out: it goes idle without a command
+    // and returns the settings to restore. Empty when idle.
+    std::optional<DryOutSaved> takeOver();
+
     // A dry-out was running before the reboot. Call before the first onState().
     void resume(const DryOutSaved &saved);
 
@@ -96,6 +114,8 @@ public:
 private:
     void                     accumulate(uint64_t nowMs);
     std::optional<AcCommand> maybeStart(const AcState &before, uint64_t nowMs);
+    std::optional<AcCommand> checkRunning(const AcState &s, uint64_t nowMs);
+    void                     startRunning(const AcState &s, uint64_t nowMs, uint16_t driedMin);
     std::optional<AcCommand> finish(uint64_t nowMs, const char *why);
     AcCommand                offAndRestore() const;
     void                     cancel(const char *why);
@@ -103,8 +123,9 @@ private:
     bool                     linkUp() const { return haveLast_ && last_.online; }
 
     DryOutSettings settings_;
-    Logger         log_   = nullptr;
-    Phase          phase_ = Phase::Idle;
+    Logger         log_       = nullptr;
+    Phase          phase_     = Phase::Idle;
+    bool           inhibited_ = false;
 
     AcState  last_;              // last online state
     bool     haveLast_ = false;  // false until the first online state and after a link loss
@@ -115,7 +136,11 @@ private:
     AcState     runningRef_;     // the unit's settings once it ran the dry-out
     uint64_t    phaseMs_    = 0; // when the current phase started / the last command was sent
     uint64_t    endMs_      = 0;
+    uint64_t    dryStartMs_ = 0; // when the fan started drying here (smart minimum)
+    uint64_t    driedBaseMs_ = 0; // dried before that (before a restart)
+    uint16_t    durMin_     = 0; // dried + remaining minutes of this dry-out
     int         finishTries_ = 0;
+    SmartDry    smart_;
 };
 
 const char *toString(DryOut::Phase p);

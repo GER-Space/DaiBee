@@ -6,6 +6,7 @@
 
 #include "util/RunCounter.h"
 #include "zigbee/ThermostatSetpoints.h"
+#include "bridge/SelfClean.h"
 #include "zigbee/DaiBeeCluster.h"
 
 using namespace daibee;
@@ -361,6 +362,40 @@ static void testDryOutWrites()
     CHECK(fromWrite(attr::DryOutMinutes, &m, cmd) == WriteResult::Ignored && cmd.empty());
 }
 
+static void testSmartAndSelfCleanWrites()
+{
+    CHECK(attr::SmartDryOut == 0x0043 && attr::SelfClean == 0x0044 && attr::SelfCleanStatus == 0x0045);
+    // Status values as the quirk's SelfCleanStatus enum.
+    CHECK(uint8_t(daibee::SelfCleanStatus::Idle) == 0 && uint8_t(daibee::SelfCleanStatus::Cooling) == 1 &&
+          uint8_t(daibee::SelfCleanStatus::Drying) == 2);
+
+    uint8_t     on = 1, off = 0, bad = 2;
+    DryOutWrite w;
+    CHECK(dryOutWrite(attr::SmartDryOut, &on, w) == WriteResult::Command && w.smart == true && !w.enabled &&
+          !w.minutes);
+    w = {};
+    CHECK(dryOutWrite(attr::SmartDryOut, &off, w) == WriteResult::Command && w.smart == false && !w.enabled);
+    CHECK(dryOutWrite(attr::SmartDryOut, &bad, w) == WriteResult::Invalid);
+    w = {};
+    CHECK(dryOutWrite(attr::DryOutEnabled, &on, w) == WriteResult::Command && !w.smart);
+
+    bool start = false;
+    CHECK(selfCleanWrite(attr::SelfClean, &on, start) == WriteResult::Command && start);
+    CHECK(selfCleanWrite(attr::SelfClean, &off, start) == WriteResult::Command && !start);
+    CHECK(selfCleanWrite(attr::SelfClean, &bad, start) == WriteResult::Invalid);
+    CHECK(selfCleanWrite(attr::SelfClean, nullptr, start) == WriteResult::Invalid);
+    CHECK(selfCleanWrite(attr::SelfCleanStatus, &on, start) == WriteResult::Ignored); // read only
+    CHECK(selfCleanWrite(attr::DryOutEnabled, &on, start) == WriteResult::Ignored);
+    CHECK(dryOutWrite(attr::SelfClean, &on, w) == WriteResult::Ignored);
+    CHECK(dryOutWrite(attr::SelfCleanStatus, &on, w) == WriteResult::Ignored);
+
+    // Not aircon commands either.
+    AcCommand cmd;
+    CHECK(fromWrite(attr::SmartDryOut, &on, cmd) == WriteResult::Ignored && cmd.empty());
+    CHECK(fromWrite(attr::SelfClean, &on, cmd) == WriteResult::Ignored && cmd.empty());
+    CHECK(fromWrite(attr::SelfCleanStatus, &on, cmd) == WriteResult::Ignored && cmd.empty());
+}
+
 static void testSensors()
 {
     AcState s;
@@ -401,6 +436,7 @@ int main()
     testZclSetpoints();
     testSetpointWrites();
     testDryOutWrites();
+    testSmartAndSelfCleanWrites();
     testSensors();
     std::printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
